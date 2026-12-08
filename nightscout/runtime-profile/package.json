@@ -192,7 +192,7 @@
     "ajv@^8.0.0": "8.18.0",
     "socket.io-parser": "4.2.7",
     "filelist": {
-      "minimatch": "11.0.1"
+      "minimatch": "11.0.11"
     },
     "schema-utils@^4.0.0": {
       "ajv": "8.18.0"
@@ -219,10 +219,10 @@
     "browserslist": "4.29.3",
     "compression": "1.8.2",
     "d3-color": "3.1.0",
-    "engine.io": "6.6.11",
+    "engine.io": "6.6.13",
     "fast-uri": "3.1.9",
     "proxy-addr": "2.0.8",
-    "ws": "8.22.0",
+    "ws": "8.23.1",
     "brace-expansion@^2.0.0": "2.1.7",
     "brace-expansion@^1.0.0": "1.1.13",
     "minimed-connect-to-nightscout": {
