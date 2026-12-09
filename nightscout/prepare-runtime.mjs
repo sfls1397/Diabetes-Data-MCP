@@ -25,16 +25,29 @@ const changes = {
   ],
   'lib/server/loop.js': ["require('@parse/node-apn')", "require('./apn-token')"],
   'tests/loop-server.test.js': ["require('@parse/node-apn')", "require('../lib/server/apn-token')"],
+  'tests/cache-objectid-compat.test.js': [
+    [
+      "      Object.keys(oid).should.have.length(0);\n      lodashIsEmpty(oid).should.equal(true);\n",
+      "      // driver 7 ObjectId has enumerable keys, so the 5.x isEmpty quirk is gone\n      Object.keys(oid).length.should.be.above(0);\n      lodashIsEmpty(oid).should.equal(false);\n"
+    ],
+    [
+      "      filterForAgeOLD([doc], ageLimit).should.have.length(0);\n",
+      "      filterForAgeOLD([doc], ageLimit).should.have.length(1);\n"
+    ]
+  ],
   'tests/fixtures/benv-shim.js': [
     'setGlobal(name, activeEnv.window[name] || function noop () {});',
     "setGlobal(name, name === 'btoa' ? require('node:buffer').btoa : name === 'atob' ? require('node:buffer').atob : activeEnv.window[name] || function noop () {});"
   ]
 };
-for (const [name, [before, after]] of Object.entries(changes)) {
+for (const [name, change] of Object.entries(changes)) {
   const file = path.join(target, name);
-  const source = fs.readFileSync(file, 'utf8');
-  if (source.split(before).length !== 2) throw new Error('Nightscout patch does not match exactly once');
-  fs.writeFileSync(file, source.replace(before, after));
+  let source = fs.readFileSync(file, 'utf8');
+  for (const [before, after] of Array.isArray(change[0]) ? change : [change]) {
+    if (source.split(before).length !== 2) throw new Error('Nightscout patch does not match exactly once');
+    source = source.replace(before, after);
+  }
+  fs.writeFileSync(file, source);
 }
 for (const [source, destination] of [
   ['apn-token.cjs', 'lib/server/apn-token.js'],

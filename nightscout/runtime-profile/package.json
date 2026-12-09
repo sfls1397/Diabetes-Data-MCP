@@ -132,7 +132,7 @@
     "moment-timezone": "^0.5.31",
     "moment-timezone-data-webpack-plugin": "^1.5.0",
     "mongo-url-parser": "^1.0.2",
-    "mongodb": "^5.9.2",
+    "mongodb": "^7.8.0",
     "mongomock": "^0.1.2",
     "nightscout-connect": "https://github.com/nightscout/nightscout-connect/archive/refs/tags/v0.0.13.tar.gz",
     "node-cache": "^4.2.1",
@@ -210,9 +210,6 @@
     },
     "minimatch@^5.0.0": {
       "brace-expansion": "2.1.7"
-    },
-    "mongodb": {
-      "mongodb-connection-string-url": "3.0.2"
     },
     "axios": "0.34.0",
     "form-data": "4.0.6",
