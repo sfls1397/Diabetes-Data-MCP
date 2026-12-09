@@ -44,6 +44,8 @@ November 13 review (GitHub Dependabot, 53 open alerts while every local gate pas
 
 December 8 review (Main Scan Watch, cross-spawn critical): new advisories on cross-spawn (GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f; fixed in 7.1.2), ws and engine.io (socket.io's transport), minimatch and terser were remediated instead of excepted. Root and `.lint` locks move cross-spawn 7.0.6 to 7.1.2. The Nightscout runtime profile also moves cross-spawn to 7.1.2, ws 8.22.0 to 8.23.1, engine.io 6.6.11 to 6.6.13, socket.io-adapter 2.5.6 to 2.5.9, filelist's minimatch 11.0.1 to 11.0.11 and terser 5.47.1 to 5.51.4, with the matching `overrides` pins. No exception was added. Lock regenerated with npm 10.9.4.
 
+December 9 review (Main Scan Watch, mongodb critical): GHSA-qmhq-mh7j-xr7c (SRV validation can redirect database traffic, affects mongodb 3.3.3 up to 7.8.0, no fix in 5.x or 6.x) reached the Nightscout runtime profile through its `mongodb` driver. Remediated instead of excepted: the profile moves mongodb 5.9.2 to 7.10.0 (bson 7.3.4, mongodb-connection-string-url 7.0.3) and drops the `mongodb-connection-string-url` 3.0.2 override that only fit driver 5. The runtime connects to loopback `mongodb://` only. The upstream suite passes on driver 7 (mongod 8.0) except two assertions in `tests/cache-objectid-compat.test.js` that record the driver 5 ObjectId quirk (no enumerable keys); `prepare-runtime.mjs` updates those two lines for driver 7 and the file's original hash is pinned in `upstream.json`. No exception was added. Lock regenerated with npm 10.9.4.
+
 ## Separately installed Nightscout runtime
 
 November 3 review (privacy-safe sync diagnostics, 1.2.3): the existing Nightscout
