@@ -46,6 +46,8 @@ December 8 review (Main Scan Watch, cross-spawn critical): new advisories on cro
 
 December 9 review (Main Scan Watch, mongodb critical): GHSA-qmhq-mh7j-xr7c (SRV validation can redirect database traffic, affects mongodb 3.3.3 up to 7.8.0, no fix in 5.x or 6.x) reached the Nightscout runtime profile through its `mongodb` driver. Remediated instead of excepted: the profile moves mongodb 5.9.2 to 7.10.0 (bson 7.3.4, mongodb-connection-string-url 7.0.3) and drops the `mongodb-connection-string-url` 3.0.2 override that only fit driver 5. The runtime connects to loopback `mongodb://` only. The upstream suite passes on driver 7 (mongod 8.0) except two assertions in `tests/cache-objectid-compat.test.js` that record the driver 5 ObjectId quirk (no enumerable keys); `prepare-runtime.mjs` updates those two lines for driver 7 and the file's original hash is pinned in `upstream.json`. No exception was added. Lock regenerated with npm 10.9.4.
 
+December 17 review (Main Scan Watch, semver moderate): GHSA-rfgr-cjwv-66j6 (ReDoS in range parsing, affects semver 6.0.0 up to 6.3.2 and 7.0.0 up to 7.8.6) reached the Nightscout runtime profile. Remediated instead of excepted: the profile's lock moves semver 6.3.1 to 6.3.2 and every nested 7.8.0 copy to 7.8.6, inside the existing ranges, so `package.json` is unchanged. No exception was added. Lock regenerated with npm 10.9.4.
+
 ## Separately installed Nightscout runtime
 
 November 3 review (privacy-safe sync diagnostics, 1.2.3): the existing Nightscout
