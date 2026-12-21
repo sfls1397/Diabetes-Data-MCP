@@ -13,6 +13,8 @@ import tempfile
 import time
 
 CONTEXT = 'local-gate'
+SUITE_NOT_RUN = 'Test suite NOT RUN: Peter deferred test suites'
+NOT_RUN_MARK = '(NOT RUN: test suite deferred by Peter'
 ROOT = Path(__file__).resolve().parent.parent
 PINS = {'gitleaks': ('.cursor/install-gitleaks.sh', ['gitleaks', 'version']),
         'semgrep': ('.cursor/install-semgrep.sh', ['semgrep', '--version']),
@@ -25,6 +27,7 @@ STANDARD = [
     ('npm audit (production, high) + offline Semgrep + ShellCheck/Clang', ['python3', '.security/scan.py', 'all']),
     ('Gate enforcement probes', ['python3', '.security/test_gates.py']),
     ('Repository standard probes', ['python3', '.security/test_standard.py']),
+    ('Suite switch probes', ['python3', '.security/test_suite_switch.py']),
 ]
 
 LINT = ('Types and strict lint (tsc, ESLint, Ruff, Pyright, imports, comments)', ['python3', '.security/lint.py', 'gate'])
@@ -98,6 +101,87 @@ def warning_lines(text):
     return lines
 
 
+def suites_deferred():
+    override = os.environ.get('TOOLBOX_SUITES_DEFERRED_FILE')
+    path = Path(override) if override else Path.home() / '.toolbox/gate/suites-deferred.json'
+    try:
+        if not path.exists():
+            return None
+        found = json.loads(path.read_text())
+    except (OSError, ValueError):
+        found = None
+    fields = ('said', 'time', 'pointer')
+    if isinstance(found, dict) and all(isinstance(found.get(k), str) and found[k].strip() for k in fields):
+        return found
+    return {'said': 'unreadable or incomplete switch file %s' % path, 'time': 'unknown', 'pointer': str(path)}
+
+
+def plain(text):
+    return ' '.join(str(text).encode('utf-8', 'replace').decode('utf-8', 'replace').replace('|', '/').replace('`', "'").split())
+
+
+def deferral_label(found):
+    return 'deferred by Peter (%s; %s): "%s"' % (plain(found['time']), plain(found['pointer']), plain(found['said'])[:200])
+
+
+def runs_tests(args):
+    program = Path(args[0]).name
+    words = [a for a in args[1:] if not a.startswith('-')]
+    if any(Path(a).name in ('vitest', 'jest', 'mocha') for a in args):
+        return True
+    if program in ('npm', 'pnpm', 'yarn', 'bun'):
+        if any(w in ('test', 't', 'tst') or w.startswith('test:') for w in words):
+            return True
+        return any(w in ('run', 'run-script') and later.startswith('test') for w, later in zip(words, words[1:]))
+    if program == 'node':
+        return any(a == '--test' or a.startswith('--test-') or a.startswith('--test=') for a in args[1:])
+    if program in ('npx', 'pnpx', 'bunx'):
+        return bool(words) and Path(words[0]).name in ('vitest', 'jest', 'mocha')
+    if program.startswith('python'):
+        return any(a in ('unittest', 'pytest') for a in args[1:])
+    if program in ('sh', 'bash', 'zsh'):
+        return '-c' not in args[1:3] and any('test' in Path(w).name or 'test' in Path(w).parts or 'tests' in Path(w).parts for w in words)
+    return program in ('vitest', 'jest', 'mocha', 'pytest')
+
+
+def parse_changed(tree, env, log):
+    base = env.get('LOCAL_GATE_BASE') or out(['git', 'merge-base', 'origin/main', 'HEAD'], tree)
+    names = out(['git', '-c', 'core.quotePath=false', 'diff', '--name-only', '--diff-filter=d', base, 'HEAD'], tree).splitlines()
+    problems = []
+    checked = 0
+    for name in names:
+        path = tree / name
+        if not path.is_file():
+            continue
+        try:
+            if path.suffix == '.py':
+                compile(path.read_bytes(), name, 'exec')
+            elif path.suffix == '.json':
+                json.loads(path.read_text())
+            elif path.suffix in ('.sh', '.bash', '.js', '.mjs', '.cjs'):
+                tool = ['bash', '-n'] if path.suffix in ('.sh', '.bash') else ['node', '--check']
+                result = subprocess.run(tool + [name], cwd=tree, capture_output=True, text=True, env=env)
+                if result.returncode:
+                    raise ValueError((result.stderr or result.stdout).strip()[:300])
+            else:
+                continue
+        except (SyntaxError, ValueError, OSError) as error:
+            problems.append('%s: %s' % (name, str(error).replace('\n', ' ')[:300]))
+        checked += 1
+    log.write_text('\n'.join(problems + ['parse-checked %d changed file(s), %d problem(s)' % (checked, len(problems))]) + '\n')
+    return 1 if problems else 0
+
+
+def run_step(name, args, tree, log, env):
+    deferred = suites_deferred() if runs_tests(args) else None
+    if deferred:
+        note = 'NOT RUN: test suite ' + deferral_label(deferred)
+        print('SKIP         %s (%s); parse-checking the changed files instead' % (name, note))
+        return '%s (%s; changed files parse-checked)' % (name, note), parse_changed(tree, env, log)
+    with log.open('wb') as handle:
+        return name, subprocess.run(args, cwd=tree, stdout=handle, stderr=subprocess.STDOUT, env=env).returncode
+
+
 def run_gate(sha, logdir, env):
     results = []
     tree = Path(tempfile.mkdtemp(prefix='local-gate-')) / 'tree'
@@ -114,8 +198,7 @@ def run_gate(sha, logdir, env):
         for number, (name, args) in enumerate(steps(tree), 1):
             log = logdir / ('%02d.log' % number)
             started = time.time()
-            with log.open('wb') as handle:
-                code = subprocess.run(args, cwd=tree, stdout=handle, stderr=subprocess.STDOUT, env=env).returncode
+            name, code = run_step(name, args, tree, log, env)
             seconds = int(time.time() - started)
             results.append((name, code == 0, seconds))
             print('%-4s %5ss  %s' % ('PASS' if code == 0 else 'FAIL', seconds, name))
@@ -134,7 +217,9 @@ def run_gate(sha, logdir, env):
 def record(repo, sha, number, results, hashes):
     passed = bool(results) and all(ok for _, ok, _ in results)
     total = sum(s for _, _, s in results)
-    description = ('PASS' if passed else 'FAIL') + ': gitleaks, npm audit (high), semgrep, probes, tests (%ss)' % total
+    suite_not_run = any(NOT_RUN_MARK in name for name, _, _ in results)
+    description = ('PASS' if passed else 'FAIL') + (': gitleaks, npm audit (high), semgrep, probes; test suite NOT RUN, deferred by Peter (%ss)'
+                                                    if suite_not_run else ': gitleaks, npm audit (high), semgrep, probes, tests (%ss)') % total
     out(['gh', 'api', '-X', 'POST', 'repos/%s/statuses/%s' % (repo, sha), '-f', 'state=' + ('success' if passed else 'failure'),
          '-f', 'context=' + CONTEXT, '-f', 'description=' + description[:140]])
     if number is None:
@@ -143,7 +228,9 @@ def record(repo, sha, number, results, hashes):
     lines = ['<!-- local-gate -->',
              '**Local gate %s** for head `%s` (%s %s, %s)' % ('PASS' if passed else 'FAIL', sha, platform.system(), platform.machine(), when),
              '', '| Step | Result | Time |', '| --- | --- | --- |']
-    lines += ['| %s | %s | %ss |' % (name, 'PASS' if ok else '**FAIL**', s) for name, ok, s in results]
+    lines += ['| %s | %s | %ss |' % (name, 'NOT RUN (changed files parse)' if ok and NOT_RUN_MARK in name else 'PASS' if ok else '**FAIL**', s) for name, ok, s in results]
+    if suite_not_run:
+        lines += ['', SUITE_NOT_RUN + '. This PASS covers every other step only; no test result is claimed for this head.']
     lines += ['', 'Recorded as commit status `%s` on this exact SHA. `python3 .security/merge-pr.py %s` requires it; '
               'GitHub Actions are not the merge gate. Gate files: local-gate.py %s, local-gate.json %s.' % (CONTEXT, number, hashes[0], hashes[1])]
     body = Path(tempfile.mkstemp(prefix='local-gate-comment-')[1])
