@@ -30,8 +30,8 @@ claude mcp add --transport http diabetes-data http://127.0.0.1:8424/mcp \
   -H "Authorization: Bearer <token>" -s user
 ```
 
-Grok Bot (Local Execution / Mini Shell), ChatGPT, and any other MCP client
-that speaks Streamable HTTP use the same URL and header:
+Hermes, ChatGPT, and any other MCP client that speaks Streamable HTTP use the
+same URL and header:
 
 ```json
 {
