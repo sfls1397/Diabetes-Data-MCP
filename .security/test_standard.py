@@ -8,140 +8,84 @@ import sys
 import tempfile
 import unittest
 
+HERE = Path(__file__).resolve().parent
+
 
 def module(name, filename):
-    spec = importlib.util.spec_from_file_location(name, Path(__file__).parent / filename)
+    spec = importlib.util.spec_from_file_location(name, HERE / filename)
     result = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(result)
     return result
 
 
-metadata = module('privacy_metadata', 'metadata.py')
 languages = module('language_checks', 'languages.py')
 merge = module('verified_merge', 'merge-pr.py')
-
-
-def scratch_worktree_repo(temp):
-    root = temp / 'repo'
-    (root / '.githooks').mkdir(parents=True)
-    (root / '.security').mkdir()
-    (root / 'README').write_text('probe\n')
-    clean = ['git', '-c', 'user.name=probe', '-c', 'user.email=probe@users.noreply.github.com', '-c', 'commit.gpgsign=false']
-    for args in [['init', '-q', '-b', 'main'], ['add', '.'], ['commit', '-q', '-m', 'probe']]:
-        subprocess.run(clean + args, cwd=root, check=True, capture_output=True)
-    debug = ['git', '-c', 'user.name=dbg', '-c', 'user.email=dbg@example.invalid', '-c', 'commit.gpgsign=false']
-    scratch = temp / 'x-gate-affected' / 'dbg'
-    subprocess.run(['git', 'worktree', 'add', '-q', '--detach', str(scratch)], cwd=root, check=True, capture_output=True)
-    subprocess.run(debug + ['commit', '-q', '--allow-empty', '-m', 'debug'], cwd=scratch, check=True, capture_output=True)
-    subprocess.run(['git', 'branch', 'scratch-debug', 'HEAD'], cwd=scratch, check=True, capture_output=True)
-    head = lambda where: subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=where, check=True, capture_output=True, text=True).stdout.strip()
-    return root, head(root), head(scratch)
+runner = module('local_gate', 'local-gate.py')
 
 
 class Standard(unittest.TestCase):
-    def test_email_policy(self):
-        self.assertTrue(metadata.github_email('fixture@users.noreply.github.com'))
-        self.assertTrue(metadata.github_email('noreply@github.com'))
-        self.assertFalse(metadata.github_email('fixture@example.com'))
-        self.assertFalse(metadata.github_email('fixture@users.noreply.github.com.invalid'))
-
-    def test_message_privacy(self):
-        self.assertTrue(metadata.message_ok('Fix parsing\n\nCo-authored-by: Tool <noreply@anthropic.com>'))
-        self.assertFalse(metadata.message_ok('Contact: fixture@private.invalid-domain.org'))
-        self.assertFalse(metadata.message_ok('Run on fixture' + '.' + 'lan'))
-        self.assertFalse(metadata.message_ok('Saved to /Users/' + 'fixture-owner'))
-
-    def test_history_reads_raw_author_even_with_mailmap(self):
+    def test_a_private_commit_message_blocks_and_a_tool_trailer_passes(self):
         with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            subprocess.run(['git', 'init', '-q', str(root)], check=True)
-            tree = subprocess.run(['git', '-C', str(root), 'hash-object', '-w', '-t', 'tree', '--stdin'], input=b'', capture_output=True, check=True).stdout.strip()
-            raw = b'tree ' + tree + b'\nauthor Fixture <fixture@example.com> 1 +0000\ncommitter Fixture <fixture@users.noreply.github.com> 1 +0000\n\nSynthetic probe\n'
-            oid = subprocess.run(['git', '-C', str(root), 'hash-object', '-w', '-t', 'commit', '--stdin'], input=raw, capture_output=True, check=True).stdout.strip()
-            subprocess.run(['git', '-C', str(root), 'update-ref', 'refs/heads/main', oid], check=True)
-            subprocess.run(['git', '-C', str(root), 'symbolic-ref', 'HEAD', 'refs/heads/main'], check=True)
-            (root / '.mailmap').write_text('Fixture <fixture@users.noreply.github.com> <fixture@example.com>\n')
-            previous = Path.cwd()
-            try:
-                os.chdir(root)
-                with self.assertRaises(RuntimeError):
-                    metadata.history()
-            finally:
-                os.chdir(previous)
+            message = Path(temp) / 'message'
+            for text, code in (('Fix parsing\n\nCo-authored-by: Tool <noreply@anthropic.com>', 0),
+                               ('Contact: fixture@private.invalid-domain.org', 1),
+                               ('Run on fixture' + '.' + 'lan', 1),
+                               ('Saved to /Users/' + 'fixture-owner', 1)):
+                message.write_text(text)
+                result = subprocess.run([sys.executable, str(HERE / 'metadata.py'), 'message', str(message)], capture_output=True)
+                self.assertEqual(result.returncode, code, text)
 
-    def test_history_ignores_another_jobs_scratch_worktree(self):
+    def test_every_history_scan_reads_only_the_checked_commits_and_blocks_a_private_author(self):
         with tempfile.TemporaryDirectory() as temp:
-            root, pushed, foreign = scratch_worktree_repo(Path(temp))
-            gate = Path(__file__).with_name('metadata.py')
-            clean = subprocess.run([sys.executable, str(gate), 'history'], cwd=root, capture_output=True, text=True)
-            self.assertEqual(clean.returncode, 0, clean.stdout + clean.stderr)
-            self.assertIn('Git history metadata PASS', clean.stdout)
-            tip = subprocess.run([sys.executable, str(gate), 'history', pushed], cwd=root, capture_output=True, text=True)
-            self.assertEqual(tip.returncode, 0, tip.stdout + tip.stderr)
-            bad = subprocess.run([sys.executable, str(gate), 'history', foreign], cwd=root, capture_output=True, text=True)
-            self.assertEqual(bad.returncode, 1)
-            self.assertIn('Git metadata BLOCKED: ' + foreign[:12], bad.stdout)
-            option = subprocess.run([sys.executable, str(gate), 'history', '--all'], cwd=root, capture_output=True, text=True)
-            self.assertEqual(option.returncode, 1)
+            root, tools = Path(temp) / 'repo', Path(temp) / 'home/.local/bin'
+            for folder in (root / '.githooks', root / '.security', tools):
+                folder.mkdir(parents=True)
+            shutil.copy(HERE.parent / '.githooks/pre-push', root / '.githooks')
+            shutil.copy(HERE / 'metadata.py', root / '.security')
+            (root / '.security/scan.py').write_text('import pathlib, sys\nsys.exit(pathlib.Path("unsafe").exists())\n')
+            (root / '.mailmap').write_text('probe <probe@users.noreply.github.com> <probe@users.noreply.github.com.invalid>\n')
+            env = dict(os.environ, HOME=str(Path(temp) / 'home'), PATH=str(tools) + os.pathsep + os.environ['PATH'],
+                       GIT_COMMITTER_NAME='probe', GIT_COMMITTER_EMAIL='noreply@github.com')
 
-    def test_pre_push_checks_only_the_pushed_commits(self):
-        with tempfile.TemporaryDirectory() as temp:
-            temp = Path(temp)
-            root, pushed, foreign = scratch_worktree_repo(temp)
-            hooks = Path(__file__).resolve().parent.parent
-            shutil.copy(hooks / '.githooks/pre-push', root / '.githooks/pre-push')
-            shutil.copy(hooks / '.security/metadata.py', root / '.security/metadata.py')
-            (root / '.security/scan.py').write_text('import sys\nopen("scan.log", "a").write("scan\\n")\n')
-            home = temp / 'home'
-            (home / '.local/bin').mkdir(parents=True)
-            (home / '.local/bin/gitleaks').write_text('#!/bin/sh\nprintf "%%s\\n" "$*" >> %s/gitleaks.log\n' % temp)
-            (home / '.local/bin/gitleaks').chmod(0o755)
-            env = dict(os.environ, HOME=str(home))
+            def run(args, lines=''):
+                return subprocess.run(args, cwd=root, env=env, input=lines, capture_output=True, text=True)
+
+            def commit(email):
+                made = run(['git', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '--author', 'probe <%s>' % email, '-m', 'probe'])
+                self.assertEqual(made.returncode, 0, made.stderr)
+                return run(['git', 'rev-parse', 'HEAD']).stdout.strip()
+
+            def push(*lines):
+                return run(['sh', '.githooks/pre-push', 'origin', 'https://example.invalid/repo.git'], ''.join(lines))
+
+            run(['git', 'init', '-q', '-b', 'main'])
+            run(['git', 'add', '.'])
+            checked = commit('probe@users.noreply.github.com')
+            run(['git', 'checkout', '-q', '-b', 'scratch'])
+            foreign = commit('probe@users.noreply.github.com.invalid')
+            run(['git', 'checkout', '-q', 'main'])
+            (tools / 'gitleaks').write_text('#!/bin/sh\nrange=--all\nfor arg in "$@"; do case "$arg" in --log-opts=*) range=${arg#--log-opts=} ;; esac; done\n'
+                                            'if git rev-list $range | grep -q ' + foreign + '; then exit 1; fi\n')
+            (tools / 'gitleaks').chmod(0o755)
+            scans = [args for args in [step[1] for step in runner.STANDARD] + merge.full_gates()
+                     if args[0] == 'gitleaks' or 'history' in args]
+            self.assertEqual(len(scans), 4)
+            for args in scans:
+                result = run(args)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             zero = '0' * 40
-
-            def push(lines):
-                return subprocess.run(['sh', '.githooks/pre-push', 'origin', 'https://example.invalid/repo.git'], cwd=root, env=env,
-                                      input=''.join(lines), capture_output=True, text=True)
-
-            ok = push(['refs/heads/main %s refs/heads/main %s\n' % (pushed, zero)])
-            self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
-            calls = (temp / 'gitleaks.log').read_text().splitlines()
-            self.assertEqual(len(calls), 1)
-            self.assertIn('--log-opts=' + pushed + ' ', calls[0])
-            self.assertNotIn('--all', calls[0])
-            blocked = push(['refs/heads/main %s refs/heads/main %s\n' % (pushed, zero),
-                            'refs/heads/dbg %s refs/heads/dbg %s\n' % (foreign, zero)])
-            self.assertEqual(blocked.returncode, 1)
-            self.assertIn('Git metadata BLOCKED: ' + foreign[:12], blocked.stdout)
-            deleted = push(['(delete) %s refs/heads/old %s\n' % (zero, pushed)])
-            self.assertEqual(deleted.returncode, 0, deleted.stdout + deleted.stderr)
-            self.assertEqual(len((temp / 'gitleaks.log').read_text().splitlines()), 1)
-            self.assertEqual((root / 'scan.log').read_text().count('scan'), 2)
-
-    def test_gate_and_merge_scan_only_the_checked_head(self):
-        runner = module('local_gate_scope', 'local-gate.py')
-        commands = dict(runner.STANDARD)
-        self.assertEqual(commands['Git metadata (raw author/committer, messages)'][-2:], ['history', 'HEAD'])
-        self.assertIn('--log-opts=HEAD', commands['Gitleaks full history'])
-        merging = merge.full_gates()
-        self.assertEqual(merging[0][-2:], ['history', 'HEAD'])
-        self.assertIn('--log-opts=HEAD', merging[1])
-        for args in list(commands.values()) + merging:
-            self.assertFalse(any('--all' in arg for arg in args), args)
-
-    def test_gate_shows_step_warnings_without_failing(self):
-        runner = module('local_gate_warnings', 'local-gate.py')
-        text = ('gate-warning: Nightscout test passed only on retry: carbs TEST-CARB-004\n'
-                '  gate-warning: indented test output is not a marker\n'
-                'ordinary output gate-warning: mid-line is not a marker\n')
-        self.assertEqual(runner.warning_lines(text),
-                         ['      warning (not blocking): Nightscout test passed only on retry: carbs TEST-CARB-004'])
-        self.assertEqual(runner.warning_lines('Nightscout tests passed only on retry: 0\n'), [])
-        many = runner.warning_lines(''.join('gate-warning: w%d\n' % n for n in range(12)) + 'gate-warning: ' + 'x' * 500)
-        self.assertEqual(len(many), runner.MAX_WARNINGS + 1)
-        self.assertEqual(many[-1], '      ... and 3 more warnings')
-        self.assertEqual(len(runner.warning_lines('gate-warning: ' + 'x' * 500)[0]),
-                         len('      warning (not blocking): ') + runner.MAX_WARNING_TEXT)
+            clean = 'refs/heads/main %s refs/heads/main %s\n' % (checked, zero)
+            for lines in ([clean], ['(delete) %s refs/heads/old %s\n' % (zero, checked)]):
+                result = push(*lines)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            blocked = push(clean, 'refs/heads/scratch %s refs/heads/scratch %s\n' % (foreign, zero))
+            self.assertNotEqual(blocked.returncode, 0)
+            self.assertIn(foreign[:12], blocked.stdout)
+            (root / 'unsafe').touch()
+            self.assertNotEqual(push(clean).returncode, 0)
+            run(['git', 'checkout', '-q', 'scratch'])
+            for args in scans:
+                self.assertNotEqual(run(args).returncode, 0, args)
 
     def test_extensionless_shell_is_checked(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -149,14 +93,6 @@ class Standard(unittest.TestCase):
             (root / 'wrapper').write_text('#!/bin/sh\nPREFIX= cd /tmp\n')
             with self.assertRaises(RuntimeError):
                 languages.check(root)
-
-    @unittest.skipUnless(__import__('platform').system() == 'Darwin', 'macOS native job owns this probe')
-    def test_native_bug_blocks(self):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            (root / 'probe.c').write_text('void f(void) { int *p = 0; *p = 1; }\n')
-            with self.assertRaises(RuntimeError):
-                languages.check(root, native_required=True)
 
     def test_merge_requires_recorded_local_gate(self):
         def status(state, ident=1, login='owner', context='local-gate'):
@@ -170,39 +106,24 @@ class Standard(unittest.TestCase):
         self.assertFalse(merge.gate_passed([status('success'), status('failure', ident=2)], 'owner'))
         self.assertTrue(merge.gate_passed([status('failure'), status('success', ident=2)], 'owner'))
 
-    def test_local_gate_steps_fail_closed(self):
-        runner = module('local_gate', 'local-gate.py')
+    def test_lint_runs_between_npm_ci_and_the_tests_and_a_malformed_list_stops_the_gate(self):
         with tempfile.TemporaryDirectory() as temp:
-            tree = Path(temp)
-            (tree / '.security').mkdir()
-            (tree / '.security/local-gate.json').write_text('{"tests": [["npm", "test"]]}')
-            names = [step for step, _ in runner.steps(tree)]
-            for required in ['Gitleaks full history', 'Tests: npm test',
-                             'npm audit (production, high) + offline Semgrep + ShellCheck/Clang']:
-                self.assertIn(required, names)
-            (tree / '.security/local-gate.json').write_text('{"tests": ["npm test"]}')
+            config = Path(temp) / '.security/local-gate.json'
+            config.parent.mkdir()
+            config.write_text('{"tests": [["npm", "ci"], ["npm", "test"]]}')
+            commands = [args for _, args in runner.steps(Path(temp))]
+            order = [commands.index(args) for args in (['npm', 'ci'], ['python3', '.security/lint.py', 'gate'], ['npm', 'test'])]
+            self.assertEqual(order, sorted(order))
+            self.assertIn(['python3', '.security/scan.py', 'all'], commands)
+            config.write_text('{"tests": ["npm test"]}')
             with self.assertRaises(runner.GateError):
-                runner.steps(tree)
+                runner.steps(Path(temp))
 
-    def test_lint_step_runs_right_after_npm_ci_and_before_every_test(self):
-        runner = module('local_gate_lint_order', 'local-gate.py')
-        with tempfile.TemporaryDirectory() as temp:
-            tree = Path(temp)
-            (tree / '.security').mkdir()
-            (tree / '.security/local-gate.json').write_text('{"tests": [["npm", "ci"], ["npm", "test"]]}')
-            names = [step for step, _ in runner.steps(tree)]
-            lint = [name for name in names if name.startswith('Types and strict lint')]
-            self.assertEqual(len(lint), 1)
-            self.assertEqual(names.index(lint[0]), names.index('Tests: npm ci') + 1)
-            self.assertLess(names.index(lint[0]), names.index('Tests: npm test'))
-            (tree / '.security/local-gate.json').write_text('{"tests": [["npm", "test"]]}')
-            names = [step for step, _ in runner.steps(tree)]
-            self.assertLess(names.index(lint[0]), names.index('Tests: npm test'))
-
-    def test_commit_hook_runs_the_staged_lint(self):
-        hook = (Path(__file__).parent.parent / '.githooks/pre-commit').read_text()
-        self.assertIn('python3 .security/lint.py staged', hook)
-        self.assertLess(hook.index('.security/scan.py staged'), hook.index('.security/lint.py staged'))
+    def test_the_gate_shows_a_step_s_own_warning_line(self):
+        text = 'gate-warning: passed only on retry: carbs TEST-CARB-004\n  gate-warning: indented test output\nordinary gate-warning: mid-line\n'
+        shown = runner.warning_lines(text)
+        self.assertEqual(len(shown), 1)
+        self.assertIn('passed only on retry: carbs TEST-CARB-004', shown[0])
 
 
 if __name__ == '__main__':

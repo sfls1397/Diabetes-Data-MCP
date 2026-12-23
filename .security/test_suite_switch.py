@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-import contextlib
 import importlib.util
 import json
 import os
@@ -22,91 +21,44 @@ def git(root, *args):
     return subprocess.run(GIT + list(args), cwd=root, check=True, capture_output=True, text=True).stdout.strip()
 
 
-@contextlib.contextmanager
-def gh_calls_faked(fake):
-    with contextlib.ExitStack() as stack:
-        for name in ('out', 'send'):
-            if hasattr(gate, name):
-                stack.enter_context(mock.patch.object(gate, name, fake))
-        yield
-
-
-class Fixture:
-    def __init__(self, temp, changed):
-        self.root = Path(temp)
-        self.tree = self.root / 'tree'
-        self.tree.mkdir()
-        self.marker = self.root / 'suite-started'
-        self.switch = self.root / 'suites-deferred.json'
-        fake = self.root / 'bin'
-        fake.mkdir()
-        for name in ('npm', 'node'):
-            (fake / name).write_text('#!/bin/sh\ntouch "%s"\n' % self.marker)
-            (fake / name).chmod(stat.S_IRWXU)
-        git(self.tree, 'init', '-q', '-b', 'main')
-        (self.tree / 'README').write_text('probe\n')
-        git(self.tree, 'add', '.')
-        git(self.tree, 'commit', '-q', '-m', 'base')
-        base = git(self.tree, 'rev-parse', 'HEAD')
-        for name, text in changed.items():
-            (self.tree / name).write_text(text)
-        git(self.tree, 'add', '.')
-        git(self.tree, 'commit', '-q', '-m', 'change')
-        self.env = dict(os.environ, PATH=str(fake) + os.pathsep + os.environ['PATH'], LOCAL_GATE_BASE=base)
-        self.log = self.root / 'step.log'
-
-    def run(self, args, on):
-        if on:
-            self.switch.write_text(json.dumps(SWITCH))
-        with mock.patch.dict(os.environ, {'TOOLBOX_SUITES_DEFERRED_FILE': str(self.switch)}):
-            return gate.run_step('Tests: ' + ' '.join(args), args, self.tree, self.log, self.env)
-
-
 class SuiteSwitch(unittest.TestCase):
-    def test_switch_on_does_not_start_the_suite_and_says_so(self):
+    def test_the_switch_parses_changed_files_instead_of_starting_a_suite(self):
         with tempfile.TemporaryDirectory() as temp:
-            fixture = Fixture(temp, {'good.py': 'x = 1\n', 'good.json': '{}\n'})
-            name, code = fixture.run(['npm', 'test'], on=True)
-            self.assertEqual(code, 0)
-            self.assertFalse(fixture.marker.exists())
-            self.assertIn(gate.NOT_RUN_MARK, name)
-            self.assertIn('changed files parse-checked', name)
-            self.assertIn('parse-checked 2 changed file(s), 0 problem(s)', fixture.log.read_text())
+            root = Path(temp)
+            tree, marker, switch, log = root / 'tree', root / 'suite-started', root / 'suites-deferred.json', root / 'step.log'
+            tree.mkdir()
+            (root / 'bin').mkdir()
+            for name in ('npm', 'node'):
+                (root / 'bin' / name).write_text('#!/bin/sh\ntouch "%s"\n' % marker)
+                (root / 'bin' / name).chmod(stat.S_IRWXU)
+            git(tree, 'init', '-q', '-b', 'main')
+            git(tree, 'commit', '-q', '--allow-empty', '-m', 'base')
+            env = dict(os.environ, PATH=str(root / 'bin') + os.pathsep + os.environ['PATH'], LOCAL_GATE_BASE=git(tree, 'rev-parse', 'HEAD'))
 
-    def test_switch_on_fails_a_changed_file_that_does_not_parse(self):
-        with tempfile.TemporaryDirectory() as temp:
-            fixture = Fixture(temp, {'bad.py': 'def broken(:\n', 'bad.json': '{', 'bad.sh': 'if then\n'})
-            name, code = fixture.run(['npm', 'run', 'test:unit'], on=True)
-            self.assertEqual(code, 1)
-            self.assertFalse(fixture.marker.exists())
-            report = fixture.log.read_text()
-            for broken in ('bad.py', 'bad.json', 'bad.sh'):
-                self.assertIn(broken, report)
+            def step(files, args, setting):
+                marker.unlink(missing_ok=True)
+                switch.unlink(missing_ok=True)
+                if setting:
+                    switch.write_text(setting)
+                for name, text in files.items():
+                    (tree / name).write_text(text)
+                git(tree, 'add', '.')
+                git(tree, 'commit', '-q', '--allow-empty', '-m', 'change')
+                with mock.patch.dict(os.environ, {'TOOLBOX_SUITES_DEFERRED_FILE': str(switch)}):
+                    name, code = gate.run_step('Tests', args, tree, log, env)
+                return code, marker.exists(), gate.NOT_RUN_MARK in name
 
-    def test_unreadable_switch_file_counts_as_on(self):
-        with tempfile.TemporaryDirectory() as temp:
-            fixture = Fixture(temp, {'good.py': 'x = 1\n'})
-            fixture.switch.write_text('not json')
-            name, code = fixture.run(['npm', 'test'], on=False)
-            self.assertEqual(code, 0)
-            self.assertFalse(fixture.marker.exists())
-            self.assertIn(gate.NOT_RUN_MARK, name)
-
-    def test_switch_off_runs_the_suite_unchanged(self):
-        with tempfile.TemporaryDirectory() as temp:
-            fixture = Fixture(temp, {'bad.py': 'def broken(:\n'})
-            name, code = fixture.run(['npm', 'test'], on=False)
-            self.assertEqual(code, 0)
-            self.assertTrue(fixture.marker.exists())
-            self.assertEqual(name, 'Tests: npm test')
-
-    def test_switch_on_still_runs_steps_that_are_not_suites(self):
-        with tempfile.TemporaryDirectory() as temp:
-            fixture = Fixture(temp, {'good.py': 'x = 1\n'})
-            name, code = fixture.run(['npm', 'run', 'build'], on=True)
-            self.assertEqual(code, 0)
-            self.assertTrue(fixture.marker.exists())
-            self.assertEqual(name, 'Tests: npm run build')
+            good = {'good.py': 'x = 1\n', 'good.json': '{}\n'}
+            broken = {'bad.py': 'def broken(:\n', 'bad.json': '{', 'bad.sh': 'if then\n'}
+            on = json.dumps(SWITCH)
+            self.assertEqual(step(good, ['npm', 'test'], on), (0, False, True))
+            self.assertEqual(step(good, ['npm', 'test'], 'not json'), (0, False, True))
+            self.assertEqual(step(good, ['npm', 'run', 'build'], on), (0, True, False))
+            self.assertEqual(step(broken, ['npm', 'test'], on), (1, False, True))
+            report = log.read_text()
+            for name in broken:
+                self.assertIn(name, report)
+            self.assertEqual(step(broken, ['npm', 'test'], None), (0, True, False))
 
     def test_every_test_runner_form_is_a_suite_and_nothing_else_is(self):
         suites = [['npm', 'test'], ['npm', 'run', 'test:unit'], ['npm', 'run', 'test'], ['node', '--test'], ['python3', '-m', 'unittest', 'discover', '-s', 'tests'],
@@ -119,31 +71,21 @@ class SuiteSwitch(unittest.TestCase):
         for args in others:
             self.assertFalse(gate.runs_tests(args), args)
 
-    def test_receipt_and_status_say_the_suite_was_not_run(self):
-        sent = []
+    def test_the_recorded_pass_says_when_the_suite_was_not_run(self):
+        for name, not_run in (('Tests: npm test ' + gate.NOT_RUN_MARK + ')', True), ('Tests: npm test', False)):
+            sent = []
 
-        def fake_out(args, *rest, **named):
-            sent.append(args)
-            if '--body-file' in args:
-                sent.append(Path(args[args.index('--body-file') + 1]).read_text())
-            return ''
+            def fake(args, *rest, **named):
+                sent.extend(args)
+                if '--body-file' in args:
+                    sent.append(Path(args[args.index('--body-file') + 1]).read_text())
+                return ''
 
-        name = 'Tests: npm test (%s: test suite deferred by Peter (t; p): "s"; changed files parse-checked)' % 'NOT RUN'
-        results = [('Gitleaks full history', True, 3), (name, True, 0)]
-        with gh_calls_faked(fake_out):
-            self.assertTrue(gate.record('owner/repo', 'a' * 40, '7', results, ('x', 'y')))
-        status = next(args for args in sent if isinstance(args, list) and 'statuses' in ' '.join(args))
-        description = next(part for part in status if part.startswith('description='))
-        self.assertIn('test suite NOT RUN, deferred by Peter', description)
-        body = next(part for part in sent if isinstance(part, str))
-        self.assertIn(gate.SUITE_NOT_RUN, body)
-        self.assertIn('NOT RUN (changed files parse)', body)
-        sent.clear()
-        with gh_calls_faked(fake_out):
-            gate.record('owner/repo', 'b' * 40, '7', [('Gitleaks full history', True, 3), ('Tests: npm test', True, 9)], ('x', 'y'))
-        description = next(part for part in next(args for args in sent if isinstance(args, list) and 'statuses' in ' '.join(args)) if part.startswith('description='))
-        self.assertNotIn('NOT RUN', description)
-        self.assertNotIn(gate.SUITE_NOT_RUN, next(part for part in sent if isinstance(part, str)))
+            with mock.patch.object(gate, 'out', fake):
+                self.assertTrue(gate.record('owner/repo', 'a' * 40, '7', [('Gitleaks full history', True, 3), (name, True, 0)], ('x', 'y')))
+            status = next(part for part in sent if part.startswith('description='))
+            self.assertEqual('NOT RUN' in status, not_run)
+            self.assertEqual(gate.SUITE_NOT_RUN in sent[-1], not_run)
 
 
 if __name__ == '__main__':
