@@ -11,33 +11,6 @@ function closeServer(server: http.Server): Promise<void> {
 }
 
 describe("HTTP server", () => {
-  it("requires the bearer token on /health", async () => {
-    const { path, db } = createFixture();
-    const server = await startHttpServer({
-      db,
-      dbPath: path,
-      host: "127.0.0.1",
-      port: 0,
-      token: "test-token",
-      log: () => {}
-    });
-    const address = server.address();
-    const port = address && typeof address === "object" ? address.port : 0;
-    try {
-      const denied = await fetch(`http://127.0.0.1:${port}/health`);
-      expect(denied.status).toBe(401);
-      const allowed = await fetch(`http://127.0.0.1:${port}/health`, {
-        headers: { Authorization: "Bearer test-token" }
-      });
-      expect(allowed.status).toBe(200);
-      const body = (await allowed.json()) as { ok: boolean };
-      expect(body.ok).toBe(true);
-    } finally {
-      await closeServer(server);
-      db.close();
-    }
-  });
-
   it("binds the next free port when the preferred port is taken", async () => {
     const blocker = http.createServer();
     await new Promise<void>((resolve) => blocker.listen(0, "127.0.0.1", resolve));
@@ -76,6 +49,9 @@ describe("HTTP server", () => {
     const port = (server.address() as { port: number }).port;
     const url = new URL(`http://127.0.0.1:${port}/mcp`);
     try {
+      const health = (headers = {}) => fetch(`http://127.0.0.1:${port}/health`, { headers });
+      expect((await health()).status).toBe(401);
+      expect((await health({ Authorization: "Bearer test-token" })).status).toBe(200);
       const denied = new Client({ name: "t", version: "0" });
       await expect(
         denied.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers: { Authorization: "Bearer nope" } } }))

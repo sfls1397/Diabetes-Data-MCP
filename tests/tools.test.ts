@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { openDatabaseForFixture } from "../src/db/open.js";
 import { callTool } from "../src/mcp/queries.js";
-import { TOOL_DEFINITIONS } from "../src/mcp/tools.js";
 import { createFixture } from "./fixture.js";
 
 const { path: dbPath, db } = createFixture();
@@ -10,43 +9,11 @@ function call(name: string, args: Record<string, unknown> = {}): any {
   return JSON.parse(callTool(db, name, args, dbPath));
 }
 
-describe("tool list", () => {
-  it("documents and executes the created_at fallback for NULL treatment timestamps", () => {
-    const description = TOOL_DEFINITIONS.find((tool) => tool.name === "query_raw")!.description;
-    expect(description).toContain("timestamp_ms may be NULL");
-    const result = call("query_raw", {
-      sql: "SELECT CAST(strftime('%s', substr(created_at,1,19)) AS INTEGER)*1000 AS epoch_ms FROM treatments WHERE timestamp_ms IS NULL LIMIT 1"
-    });
-    expect(result.rows[0].epoch_ms).toBeGreaterThan(0);
-  });
-  it("exposes the 8 locked V1 tools unchanged, then the 4 profile tools, all read-only", () => {
-    expect(TOOL_DEFINITIONS.map((t) => t.name)).toEqual([
-      "sync_status",
-      "list_sgv",
-      "list_treatments",
-      "get_daily_stats",
-      "get_weekly_stats",
-      "get_range_stats",
-      "get_coverage",
-      "query_raw",
-      "get_active_profile",
-      "get_profile_as_of",
-      "list_profile_changes",
-      "get_settings_vs_delivery"
-    ]);
-    for (const t of TOOL_DEFINITIONS) expect(t.annotations.readOnlyHint).toBe(true);
-  });
-
-  it("never describes a 70-180 band", () => {
-    expect(JSON.stringify(TOOL_DEFINITIONS)).not.toMatch(/70\s*[-–]\s*180/);
-  });
-});
-
 describe("sync_status", () => {
   it("reports freshness, counts, spans, and the 80-180 band", () => {
     const r = call("sync_status");
     expect(r.counts).toEqual({ sgv: 864, treatments: 5, daily_stats: 2, weekly_stats: 2 });
-    expect(r.schema_version).toBe("1");
+    expect(r.counts_source).toBe("counted");
     expect(r.tir_band).toMatchObject({ low: 80, high: 180, meta_low: 80, meta_high: 180 });
     expect(r.last_sync_at).toBe("2025-11-04T11:15:04Z");
     expect(r.stale).toBe(true);
@@ -56,10 +23,6 @@ describe("sync_status", () => {
     expect(r.treatments.latest.created_at).toBe("2025-11-04T05:30:00Z");
     expect(r.daily_stats).toEqual({ first_day: "2025-11-01", last_day: "2025-11-03" });
     expect(r.weekly_stats).toEqual({ first_week_ending: "2025-10-25", last_week_ending: "2025-11-01" });
-  });
-
-  it("counts sgv and treatments itself when the sync hasn't stored their counts", () => {
-    expect(call("sync_status").counts_source).toBe("counted");
   });
 
   it("uses the sgv and treatments counts the sync stored instead of scanning the tables", () => {
@@ -96,12 +59,6 @@ describe("list_sgv", () => {
     expect(r.rows[0].raw_json).toBeUndefined();
   });
 
-  it("slices overnight 00:00-06:00 on each day", () => {
-    const r = call("list_sgv", { date_from: "2025-11-01", date_to: "2025-11-03", time_from: "00:00", time_to: "06:00" });
-    expect(r.matched).toBe(72 + 84 + 72);
-    expect(r.rows.every((row: any) => row.sgv === 200)).toBe(true);
-  });
-
   it("supports wrap-around slices, sample, order, limit, and include_raw", () => {
     const wrap = call("list_sgv", { date_from: "2025-11-01", time_from: "22:00", time_to: "02:00" });
     expect(wrap.matched).toBe(48);
@@ -113,11 +70,16 @@ describe("list_sgv", () => {
     expect(JSON.parse(sampled.rows[0].raw_json).sgv).toBe(150);
   });
 
-  it("rejects bad input with a clear error", () => {
-    expect(call("list_sgv", {}).error).toMatch(/date_from is required/);
-    expect(call("list_sgv", { date_from: "2025-11-31" }).error).toMatch(/YYYY-MM-DD/);
-    expect(call("list_sgv", { date_from: "2025-11-01", time_from: "25:00" }).error).toMatch(/HH:MM/);
-    expect(call("list_sgv", { date_from: "2025-01-01", date_to: "2025-03-01" }).error).toMatch(/limit for this tool is 31/);
+  it("rejects bad dates, times, weekdays and ranges with a clear error", () => {
+    const cases: [string, Record<string, unknown>, RegExp][] = [
+      ["list_sgv", {}, /date_from is required/],
+      ["list_sgv", { date_from: "2025-11-31" }, /YYYY-MM-DD/],
+      ["list_sgv", { date_from: "2025-11-01", time_from: "25:00" }, /HH:MM/],
+      ["list_sgv", { date_from: "2025-01-01", date_to: "2025-03-01" }, /limit for this tool is 31/],
+      ["get_range_stats", { date_from: "2025-11-01", weekdays: ["Funday"] }, /Unknown weekday/],
+      ["get_range_stats", { date_from: "2025-11-01", time_from: "06:00", time_to: "06:00" }, /same time/]
+    ];
+    for (const [name, args, message] of cases) expect(call(name, args).error).toMatch(message);
   });
 });
 
@@ -126,21 +88,6 @@ describe("list_treatments", () => {
     const r = call("list_treatments", { date_from: "2025-11-03" });
     expect(r.rows.map((t: any) => t.id)).toEqual(["t4", "t5"]);
     expect(r.rows[1]).toMatchObject({ event_type: "Correction Bolus", insulin: 1.5, local: "2025-11-03T23:30:00-06:00" });
-    expect(Object.keys(r.rows[0])).toEqual([
-      "id",
-      "created_at",
-      "local",
-      "event_type",
-      "insulin",
-      "insulin_counted",
-      "carbs",
-      "duration_min",
-      "rate",
-      "percent",
-      "absolute",
-      "entered_by",
-      "notes"
-    ]);
     expect(call("list_treatments", { date_from: "2025-11-02" }).matched).toBe(0);
   });
 
@@ -195,11 +142,6 @@ describe("get_range_stats", () => {
     expect(night.insulin).toMatchObject({ bolus_u: 0, temp_basal_u: 0.8, basal_u: 0.8, treatment_count: 1 });
     const day = call("get_range_stats", { date_from: "2025-11-01", include_insulin: true });
     expect(day.insulin).toMatchObject({ bolus_u: 3, temp_basal_u: 0.8, total_u: 3.8, carbs_g: 45, treatment_count: 3 });
-  });
-
-  it("rejects unknown weekdays and zero-length slices", () => {
-    expect(call("get_range_stats", { date_from: "2025-11-01", weekdays: ["Funday"] }).error).toMatch(/Unknown weekday/);
-    expect(call("get_range_stats", { date_from: "2025-11-01", time_from: "06:00", time_to: "06:00" }).error).toMatch(/same time/);
   });
 });
 

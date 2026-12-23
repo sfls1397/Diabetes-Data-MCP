@@ -30,12 +30,6 @@ CREATE INDEX IF NOT EXISTS idx_tx_type ON treatments(event_type);
 export const START_MS = Date.parse("2025-11-01T05:00:00Z");
 export const FALLBACK_MS = Date.parse("2025-11-02T07:00:00Z");
 export const END_MS = Date.parse("2025-11-04T06:00:00Z");
-export const DAY_MIDNIGHTS: Record<string, number> = {
-  "2025-11-01": Date.parse("2025-11-01T05:00:00Z"),
-  "2025-11-02": Date.parse("2025-11-02T05:00:00Z"),
-  "2025-11-03": Date.parse("2025-11-03T06:00:00Z"),
-  "2025-11-04": Date.parse("2025-11-04T06:00:00Z")
-};
 export const GAP_FROM_MS = Date.parse("2025-11-03T16:00:00Z");
 export const GAP_TO_MS = Date.parse("2025-11-03T17:00:00Z");
 

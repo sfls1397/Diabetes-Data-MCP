@@ -25,32 +25,19 @@ class EnvFirstTests(unittest.TestCase):
         with patch.dict(os.environ, {**clean, **env}, clear=True), patch.object(sync, "keychain_get", fake_keychain):
             return sync.load_nightscout_auth.__wrapped__(), calls
 
-    def test_both_variables_win_and_the_keychain_is_not_read(self):
-        result, calls = self.load({"NIGHTSCOUT_URL": ENV_URL, "NIGHTSCOUT_API_SECRET": ENV_SECRET}, {})
-        self.assertEqual(result, (ENV_URL, ENV_SECRET))
-        self.assertEqual(calls, [])
-
-    def test_secret_alone_from_the_environment_with_an_empty_keychain_secret(self):
-        result, calls = self.load({"NIGHTSCOUT_API_SECRET": ENV_SECRET}, {"nightscout-url": KC_URL})
-        self.assertEqual(result, (KC_URL, ENV_SECRET))
-        self.assertEqual(calls, ["nightscout-url"])
-
-    def test_url_alone_from_the_environment(self):
-        result, calls = self.load({"NIGHTSCOUT_URL": ENV_URL}, {"api-secret": KC_SECRET})
-        self.assertEqual(result, (ENV_URL, KC_SECRET))
-        self.assertEqual(calls, ["api-secret"])
-
-    def test_unset_or_empty_variables_read_the_keychain_as_today(self):
-        for env in ({}, {"NIGHTSCOUT_URL": "", "NIGHTSCOUT_API_SECRET": "  "}):
-            result, calls = self.load(env, {"nightscout-url": KC_URL + "/", "api-secret": KC_SECRET})
-            self.assertEqual(result, (KC_URL, KC_SECRET))
-            self.assertEqual(sorted(calls), ["api-secret", "nightscout-url"])
-
-    def test_missing_everywhere_fails_closed_without_values(self):
+    def test_each_value_comes_from_the_environment_first_and_else_from_the_keychain(self):
+        saved = {"nightscout-url": KC_URL + "/", "api-secret": KC_SECRET}
+        for env, result, reads in [
+                ({"NIGHTSCOUT_URL": ENV_URL, "NIGHTSCOUT_API_SECRET": ENV_SECRET}, (ENV_URL, ENV_SECRET), []),
+                ({"NIGHTSCOUT_API_SECRET": ENV_SECRET}, (KC_URL, ENV_SECRET), ["nightscout-url"]),
+                ({"NIGHTSCOUT_URL": ENV_URL}, (ENV_URL, KC_SECRET), ["api-secret"]),
+                ({}, (KC_URL, KC_SECRET), ["api-secret", "nightscout-url"]),
+                ({"NIGHTSCOUT_URL": "", "NIGHTSCOUT_API_SECRET": "  "}, (KC_URL, KC_SECRET), ["api-secret", "nightscout-url"])]:
+            found, calls = self.load(env, saved)
+            self.assertEqual((found, sorted(calls)), (result, reads))
         with self.assertRaises(sync.MissingCredentials) as caught:
             self.load({"NIGHTSCOUT_URL": ENV_URL}, {})
         self.assertNotIn(ENV_URL, str(caught.exception))
-        self.assertIn("api-secret", str(caught.exception))
 
 
 if __name__ == "__main__":

@@ -26,25 +26,17 @@ function printed(hooks: ReturnType<typeof fresh>, tests: Array<FakeTest | undefi
 afterEach(() => vi.restoreAllMocks());
 
 describe("mocha retry report", () => {
-  it("names a test that passed only on its retry on a gate-warning line", () => {
+  it("names only a test that passed on its retry, on one gate-warning line", () => {
     const lines = printed(fresh(), [
       test(undefined, 0, "carbs TEST-CARB-004"),
-      test("passed", 1, "carbs TEST-CARB-004"),
+      test("passed", 1, "carbs\n  TEST-CARB-004"),
       test("passed", 0, "entries steady"),
+      test("failed", 1, "fails every attempt"),
+      undefined
     ]);
     expect(lines).toEqual([
       "gate-warning: Nightscout test passed only on retry: carbs TEST-CARB-004",
       "Nightscout tests passed only on retry: 1",
     ]);
-  });
-
-  it("stays quiet for first-attempt passes and for tests that fail every attempt", () => {
-    const lines = printed(fresh(), [test("passed", 0, "a"), test("failed", 1, "b"), undefined]);
-    expect(lines).toEqual(["Nightscout tests passed only on retry: 0"]);
-  });
-
-  it("keeps a multi-line title on one warning line", () => {
-    const lines = printed(fresh(), [test("passed", 1, "suite\n  case")]);
-    expect(lines[0]).toBe("gate-warning: Nightscout test passed only on retry: suite case");
   });
 });

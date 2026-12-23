@@ -83,7 +83,7 @@ No comment was deleted until its "why" lived where it belongs (D19):
 |---|---|
 | A reason the code cannot show (why a call is shaped as it is, a failure that happened once) | [DESIGN-REASONS.md](DESIGN-REASONS.md), by file or function, and the name of the test that guards it |
 | A guarded behavior | The test's title now holds the reason (the Nightscout installer, the profile mirror, the sync backfill, the persistent database setting) |
-| History (a PR, a date, an incident) | Git holds it; the one that explains a guard (the history scans never read `--all`) is in DESIGN-REASONS.md and its probe `test_history_ignores_another_jobs_scratch_worktree` |
+| History (a PR, a date, an incident) | Git holds it; the one that explains a guard (the history scans never read `--all`) is in DESIGN-REASONS.md and its probe `test_every_history_scan_reads_only_the_checked_commits_and_blocks_a_private_author` |
 | Narration, dividers, a docstring nothing reads | Deleted |
 
 The three non comment findings the baseline held were fixed in the same change: `tests/env-secrets.test.ts` now types its two environment cases as `Record<string, string>[]`, `tests/test_diagnostics.py` imports `MagicMock` by name, and the `# type: ignore[arg-type]` on `float(value)` in `sync/sync_from_nightscout.py` is gone (Pyright's `reportArgumentType` is off here, see above).

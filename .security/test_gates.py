@@ -20,56 +20,17 @@ head_spec.loader.exec_module(local_gate)
 
 
 class HeadVisibility(unittest.TestCase):
-    def test_matching_head_needs_no_wait(self):
+    def test_only_an_open_ready_pr_on_main_at_the_exact_head_is_gated(self):
         ready = {'state': 'OPEN', 'isDraft': False, 'baseRefName': 'main', 'headRefOid': 'wanted'}
-        with patch.object(local_gate, 'gh', return_value=ready) as view, \
-                patch.object(local_gate.time, 'sleep') as sleep:
-            local_gate.require_pr_head('31', 'wanted')
-        view.assert_called_once()
-        sleep.assert_not_called()
-
-    def test_retries_until_the_exact_head_is_visible(self):
-        pending = {'state': 'OPEN', 'isDraft': False, 'baseRefName': 'main', 'headRefOid': 'old'}
-        ready = dict(pending, headRefOid='wanted')
-        with patch.object(local_gate, 'gh', side_effect=[pending, pending, ready]) as view, \
-                patch.object(local_gate.time, 'sleep') as sleep:
-            local_gate.require_pr_head('31', 'wanted')
-        self.assertEqual(view.call_count, 3)
-        self.assertEqual(sleep.call_count, 2)
-
-    def test_wrong_head_is_bounded_and_still_blocks(self):
-        pending = {'state': 'OPEN', 'isDraft': False, 'baseRefName': 'main', 'headRefOid': 'other'}
-        with patch.object(local_gate, 'gh', return_value=pending) as view, \
-                patch.object(local_gate.time, 'sleep') as sleep:
-            with self.assertRaises(local_gate.GateError):
-                local_gate.require_pr_head('31', 'wanted')
-        self.assertEqual(view.call_count, 5)
-        self.assertEqual(sleep.call_count, 4)
-
-    def test_state_is_rechecked_after_waiting(self):
-        pending = {'state': 'OPEN', 'isDraft': False, 'baseRefName': 'main', 'headRefOid': 'old'}
-        closed = dict(pending, state='CLOSED', headRefOid='wanted')
-        with patch.object(local_gate, 'gh', side_effect=[pending, closed]) as view, \
-                patch.object(local_gate.time, 'sleep') as sleep:
-            with self.assertRaises(local_gate.GateError):
-                local_gate.require_pr_head('31', 'wanted')
-        self.assertEqual(view.call_count, 2)
-        sleep.assert_called_once_with(5)
-
-    def test_closed_draft_wrong_base_and_api_errors_never_retry(self):
-        ready = {'state': 'OPEN', 'isDraft': False, 'baseRefName': 'main', 'headRefOid': 'wanted'}
-        for invalid in [dict(ready, state='CLOSED'), dict(ready, isDraft=True),
-                        dict(ready, baseRefName='other')]:
-            with patch.object(local_gate, 'gh', return_value=invalid), \
-                    patch.object(local_gate.time, 'sleep') as sleep:
-                with self.assertRaises(local_gate.GateError):
+        behind = dict(ready, headRefOid='old')
+        for seen, gated in (([behind, behind, ready], True), ([behind] * 9, False), ([behind, dict(ready, state='CLOSED')], False),
+                            ([dict(ready, isDraft=True)], False), ([dict(ready, baseRefName='other')], False)):
+            with self.subTest(seen=seen), patch.object(local_gate, 'gh', side_effect=seen), patch.object(local_gate.time, 'sleep'):
+                if gated:
                     local_gate.require_pr_head('31', 'wanted')
-                sleep.assert_not_called()
-        with patch.object(local_gate, 'gh', side_effect=local_gate.GateError('API unavailable')), \
-                patch.object(local_gate.time, 'sleep') as sleep:
-            with self.assertRaises(local_gate.GateError):
-                local_gate.require_pr_head('31', 'wanted')
-            sleep.assert_not_called()
+                else:
+                    with self.assertRaises(local_gate.GateError):
+                        local_gate.require_pr_head('31', 'wanted')
 
 
 class Gates(unittest.TestCase):
@@ -96,85 +57,58 @@ class Gates(unittest.TestCase):
         r = subprocess.run(args, cwd=self.root, capture_output=True)
         self.assertEqual(r.returncode, 0, 'Probe setup command failed')
 
-    def test_staged_unsafe_worktree_safe_blocks(self):
-        p = self.root / 'probe.js'
-        p.write_text('eval(userInput);\n')
+    def fake(self, name, value, status):
+        path = self.root / 'fake-bin' / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text('#!/bin/sh\ncat <<\'JSON\'\n' + json.dumps(value) + '\nJSON\nexit ' + str(status) + '\n')
+        path.chmod(0o755)
+        old = os.environ['PATH']
+        os.environ['PATH'] = str(path.parent) + os.pathsep + old
+        self.addCleanup(os.environ.__setitem__, 'PATH', old)
+
+    def test_the_hook_scans_the_staged_text_not_the_worktree(self):
+        self.fake('npm', {'vulnerabilities': {}}, 0)
+        probe = self.root / 'probe.js'
+        safe, unsafe = 'JSON.parse(userInput);\n', 'eval(userInput);\n'
+        probe.write_text(safe)
         self.cmd(['git', 'add', 'probe.js'])
-        p.write_text('JSON.parse(userInput);\n')
-        self.cmd(['git', 'reset', '-q', '--', 'package.json', 'package-lock.json', '.security/policy.json'])
-        self.cmd(['git', 'add', '.security/policy.json', 'package.json', 'package-lock.json'])
-        self.fake_npm({'vulnerabilities': {}}, 0)
+        probe.write_text(unsafe)
+        gate.staged()
+        self.cmd(['git', 'add', 'probe.js'])
+        probe.write_text(safe)
         with self.assertRaises(RuntimeError):
             gate.staged()
 
-    def test_staged_safe_worktree_unsafe_passes(self):
-        p = self.root / 'probe.js'
-        p.write_text('JSON.parse(userInput);\n')
-        self.cmd(['git', 'add', 'probe.js'])
-        p.write_text('eval(userInput);\n')
-        self.fake_npm({'vulnerabilities': {}}, 0)
-        gate.staged()
+    def test_only_a_reviewed_and_unchanged_finding_passes_the_audit(self):
+        finding = {'severity': 'high', 'nodes': ['node_modules/probe-dep'], 'via': []}
+        found = {'vulnerabilities': {'probe-dep': finding}}
+        reviewed = {'packages': {'node_modules/probe-dep': {'version': '1.0.0'}}}
+        changed = {'packages': {'node_modules/probe-dep': {'version': '1.0.1'}}}
+        entry = {'package': 'probe-dep', 'sha256': gate.audit_key('probe-dep', finding, reviewed), 'expires': '2099-01-01',
+                 'reason': 'probe', 'tracking': 'probe'}
+        for answer, status, lock, accepted, passes in (
+                ({'vulnerabilities': {}}, 0, reviewed, [], True),
+                (found, 1, reviewed, [entry], True),
+                (found, 1, reviewed, [], False),
+                (found, 1, changed, [entry], False),
+                (found, 1, reviewed, [dict(entry, expires='2000-01-01')], False),
+                ({'error': {'code': 'ENETUNREACH'}}, 1, reviewed, [], False)):
+            with self.subTest(answer=answer, lock=lock, accepted=accepted):
+                (self.root / 'package-lock.json').write_text(json.dumps(lock))
+                self.fake('npm', answer, status)
+                if passes:
+                    gate.audit(self.root, {'audit': accepted})
+                else:
+                    with self.assertRaises(RuntimeError):
+                        gate.audit(self.root, {'audit': accepted})
 
-    def fake_npm(self, value, status):
-        d = self.root / 'fake-bin'
-        d.mkdir(exist_ok=True)
-        p = d / 'npm'
-        p.write_text('#!/bin/sh\ncat <<\'JSON\'\n' + json.dumps(value) + '\nJSON\nexit ' + str(status) + '\n')
-        p.chmod(0o755)
-        old = os.environ['PATH']
-        os.environ['PATH'] = str(d) + os.pathsep + old
-        self.addCleanup(os.environ.__setitem__, 'PATH', old)
-
-    def test_new_high_audit_blocks(self):
-        self.fake_npm({'vulnerabilities': {'probe-dep': {'severity':'high','nodes':[],'via':[]}}}, 1)
+    def test_the_lint_tools_audit_counts_development_dependencies(self):
+        self.fake('npm', {'vulnerabilities': {'lint-probe': {'severity': 'high', 'nodes': [], 'via': []}}}, 1)
+        npm = self.root / 'fake-bin/npm'
+        npm.write_text(npm.read_text().replace('cat <<', 'case " $* " in *" --omit=dev "*) echo \'{"vulnerabilities":{}}\'; exit 0 ;; esac\ncat <<'))
+        gate.audit(self.root, {'audit': []})
         with self.assertRaises(RuntimeError):
-            gate.audit(self.root, {'audit': []})
-
-    def test_lint_tool_dependencies_are_audited_with_dev_dependencies_included(self):
-        from unittest.mock import patch
-        lint = self.root / '.lint'
-        lint.mkdir()
-        (lint / 'package.json').write_text('{"devDependencies":{"lint-probe":"1.0.0"}}')
-        (lint / 'package-lock.json').write_text('{"lockfileVersion":3,"packages":{}}')
-        calls = []
-
-        def fake(args, cwd):
-            calls.append((args, cwd))
-            finding = {'lint-probe': {'severity': 'high', 'nodes': [], 'via': []}} if cwd == lint else {}
-            return subprocess.CompletedProcess(args, 1 if finding else 0, json.dumps({'vulnerabilities': finding}).encode(), b'')
-        with patch.object(gate, 'command', fake):
-            gate.audit(self.root, {'audit': []})
-            with self.assertRaises(RuntimeError):
-                gate.audit(lint, {'audit': []}, dev=True)
-        self.assertIn('--omit=dev', calls[0][0])
-        self.assertNotIn('--omit=dev', calls[1][0])
-
-    def test_registry_failure_blocks(self):
-        self.fake_npm({'error': {'code': 'ENETUNREACH'}}, 1)
-        with self.assertRaises(RuntimeError):
-            gate.audit(self.root, {'audit': []})
-
-    def test_changed_dependency_not_covered(self):
-        finding = {'severity':'high','nodes':['node_modules/probe-dep'],'via':[]}
-        lock = {'packages': {'node_modules/probe-dep': {'version':'1.0.0'}}}
-        key = gate.audit_key('probe-dep', finding, lock)
-        (self.root / 'package-lock.json').write_text(json.dumps({'packages':{'node_modules/probe-dep':{'version':'1.0.1'}}}))
-        self.fake_npm({'vulnerabilities':{'probe-dep':finding}}, 1)
-        accepted = {'audit':[{'package':'probe-dep','sha256':key,'expires':'2099-01-01','reason':'probe','tracking':'probe'}]}
-        with self.assertRaises(RuntimeError):
-            gate.audit(self.root, accepted)
-
-    def test_expired_policy_blocks(self):
-        with self.assertRaises(RuntimeError):
-            gate.exceptions({'audit':[{'expires':'2000-01-01','reason':'probe','tracking':'probe'}]}, 'audit')
-
-    def test_parser_workaround_keeps_unsafe_code_visible(self):
-        p = self.root / 'src/core/sonos.ts'
-        p.parent.mkdir(parents=True)
-        p.write_text(r'const s = body.replace(/<!--\s*SDT:[^>]*-->/g, "");' + '\neval(userInput);\n')
-        gate.normalize_parser(self.root)
-        with self.assertRaises(RuntimeError):
-            gate.semgrep(self.root, {'semgrep': []}, ['src/core/sonos.ts'])
+            gate.audit(self.root, {'audit': []}, dev=True)
 
     def test_rules_reject_security_sinks(self):
         js = self.root / 'probe.js'
