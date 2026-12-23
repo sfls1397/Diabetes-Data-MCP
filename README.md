@@ -290,7 +290,7 @@ Server log: `~/Library/Logs/diabetes-data-mcp.server.log`.
 
 ### Keychain bearer token
 
-Service **`diabetes-data-mcp-http`**, account **`http-auth-token`**. `serve` uses `DIABETES_DATA_MCP_TOKEN` when it is set and non empty (`infisical-run` injects it), otherwise this Keychain item, and creates the item on first start. The Keychain copy stays the client copy, so keep both equal. Print it on the server Mac for client setup:
+Service **`diabetes-data-mcp-http`**, account **`http-auth-token`**. `serve` uses `DIABETES_DATA_MCP_TOKEN` when it is set and non empty (`infisical-run` injects it), otherwise this Keychain item, and creates the item on first start. The Keychain copy stays the client copy, so keep both equal. While the token is being changed, `serve` also accepts the one in `DIABETES_DATA_MCP_TOKEN_PREVIOUS`; Toolbox `shared-keys` puts it there and takes it away once every older program has ended. Print the current one on the server Mac for client setup:
 
 ```bash
 diabetes-data-mcp http-token

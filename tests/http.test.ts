@@ -2,6 +2,7 @@ import http from "node:http";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { describe, expect, it } from "vitest";
+import { PREVIOUS_TOKEN_ENV, takePreviousHttpAuthToken, TOKEN_ENV } from "../src/mcp/httpAuth.js";
 import { startHttpServer } from "../src/mcp/server.js";
 import { createFixture } from "./fixture.js";
 
@@ -110,4 +111,23 @@ describe("HTTP server", () => {
       db.close();
     }
   });
+});
+
+it.each([
+  { phase: "while the token changes", current: "fixture-new", previous: "fixture-old", token: "fixture-new", statuses: [200, 200] },
+  { phase: "once the old one is gone", current: "fixture-new", previous: undefined, token: "fixture-new", statuses: [401, 200] },
+  { phase: "when the token came from the Keychain", current: undefined, previous: "fixture-new", token: "fixture-old", statuses: [200, 401] }
+])("accepts only the right tokens $phase", async ({ current, previous, token, statuses }) => {
+  const env = { [TOKEN_ENV]: current, [PREVIOUS_TOKEN_ENV]: previous };
+  const { path, db } = createFixture();
+  const server = await startHttpServer({ db, dbPath: path, host: "127.0.0.1", port: 0, token, previousToken: takePreviousHttpAuthToken(token, env), log: () => {} });
+  const { port } = server.address() as { port: number };
+  const health = async (candidate: string) => (await fetch(`http://127.0.0.1:${port}/health`, { headers: { Authorization: `Bearer ${candidate}` } })).status;
+  try {
+    expect([await health("fixture-old"), await health("fixture-new")]).toEqual(statuses);
+    expect(await health("fixture-bad")).toBe(401);
+  } finally {
+    await closeServer(server);
+    db.close();
+  }
 });

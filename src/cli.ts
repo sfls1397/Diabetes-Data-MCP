@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import { ensureAppDir, resolveConfig } from "./config.js";
 import { openDatabaseReadOnly } from "./db/open.js";
-import { loadOrCreateHttpAuthToken } from "./mcp/httpAuth.js";
+import { loadOrCreateHttpAuthToken, takePreviousHttpAuthToken } from "./mcp/httpAuth.js";
 import { runHttpStdioProxy } from "./mcp/proxy.js";
 import { startHttpServer, startStdioServer } from "./mcp/server.js";
 import { getAppDir } from "./paths.js";
@@ -73,6 +73,7 @@ async function main(): Promise<void> {
     host: config.serverHost,
     port: config.serverPort,
     token,
+    previousToken: takePreviousHttpAuthToken(token),
     log
   });
 }
