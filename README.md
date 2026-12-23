@@ -25,8 +25,10 @@ API boundaries without editing its installed environment. Unsupported versions r
 the existing stock-sync fallback. SQLite's recoverable pagination/profile failures use
 the same safe record, and `profile_last_error` stores only that record. Profile-only
 failure still exits 1; a recovered profile failure during the normal sync still exits 0.
-Missing credentials still exit 2, retries and schedules are unchanged, and successful
-runs do not emit new diagnostic records.
+Missing credentials still exit 2 and schedules are unchanged. The hourly t:connect run tries
+a second time, 60 s later, when Tandem sign-in or fetch drops the connection, times out or
+answers with a server error; the first attempt's record stays in the log and only a second
+failure exits 1. Successful runs do not emit new diagnostic records.
 
 ## Pieces
 

@@ -99,6 +99,31 @@ class RuntimeTests(unittest.TestCase):
                     self.assertEqual(record['category'], category)
                     self.assertNotIn('fixture-private-token', output.getvalue())
 
+    def test_one_dropped_tandem_call_is_tried_once_more_and_nothing_else_is(self):
+        from tconnectsync.api.tandemsource import TandemSourceApi
+        from tconnectsync.api.common import ApiException
+        import requests
+        dropped = requests.exceptions.ConnectionError('fixture-private-token')
+        for outcomes, result, calls in [([dropped, SystemExit(0)], 0, 2), ([dropped, dropped], 1, 2),
+                                        ([ApiException(401, 'fixture-private-token')], 1, 1)]:
+            attempts = list(outcomes)
+
+            def fail(*args, **kwargs):
+                raise attempts.pop(0)
+
+            with patch.object(TandemSourceApi, '_get', fail):
+                diabetes_tconnectsync.install_diagnostics()
+                output = StringIO()
+                with patch('sys.argv', ['fixture']), patch.object(diabetes_tconnectsync.time, 'sleep'), \
+                        patch('tconnectsync.main', side_effect=lambda: TandemSourceApi._get(None)), \
+                        redirect_stderr(output):
+                    try:
+                        status = diabetes_tconnectsync.main(retries=1)
+                    except SystemExit as error:
+                        status = error.code
+                self.assertEqual((status, len(outcomes) - len(attempts)), (result, calls))
+                self.assertNotIn('fixture-private-token', output.getvalue())
+
     def test_system_exit_codes_and_success_preserved(self):
         for code in [0, 1, 2]:
             output = StringIO()

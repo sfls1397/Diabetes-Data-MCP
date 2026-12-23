@@ -2,6 +2,7 @@
 import logging
 import os
 import sys
+import time
 from datetime import timedelta
 from contextlib import redirect_stderr, redirect_stdout
 from contextvars import ContextVar
@@ -19,6 +20,9 @@ if __name__ == "__main__":
 SUPPORTED_VERSION = "3.0.3"
 CATCH_UP_FLAG = "--catch-up"
 CATCH_UP_MAX_DAYS = 28
+RETRY_SECONDS = 60
+RETRY_STAGES = ("Tandem auth", "Tandem fetch")
+RETRY_CATEGORIES = ("transport", "timeout", "http_5xx")
 log = logging.getLogger("diabetes.combo_bolus")
 current_completion = ContextVar("diabetes_completion", default=None)
 
@@ -163,7 +167,8 @@ def track_completion(original, *, profile_comparison):
     return process
 
 
-def main():
+def main(retries=0):
+    argv = list(sys.argv)
     phase = "startup"
     active = False
     completion = SyncCompletion()
@@ -195,11 +200,17 @@ def main():
             raise SystemExit(1) from None
         raise
     except Exception as error:
-        report(error, kind=category(error) if phase == "startup" else tandem_category(error))
-        return 1
+        kind = category(error) if phase == "startup" else tandem_category(error)
+        report(error, kind=kind)
+        stage = vars(error).get("_diabetes_failure_stage")
+        if not retries or stage not in RETRY_STAGES or kind not in RETRY_CATEGORIES:
+            return 1
     finally:
         profile_log.removeFilter(completion)
         current_completion.reset(completion_token)
+    time.sleep(RETRY_SECONDS)
+    sys.argv = argv
+    return main(retries - 1)
 
 
 def protected_arguments(original):
@@ -310,4 +321,4 @@ def install_diagnostics():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(retries=1))
