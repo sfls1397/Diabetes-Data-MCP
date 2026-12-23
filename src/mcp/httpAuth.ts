@@ -9,16 +9,21 @@ export const PREVIOUS_TOKEN_ENV = TOKEN_ENV + "_PREVIOUS";
 
 type Exec = typeof defaultExecFileSync;
 
+const SECURITY_ITEM_NOT_FOUND = 44;
+
 export function readKeychainSecret(service: string, account: string, exec: Exec = defaultExecFileSync): string | null {
+  let out: string | Buffer;
   try {
-    const out = exec("/usr/bin/security", ["find-generic-password", "-s", service, "-a", account, "-w"], {
-      stdio: ["ignore", "pipe", "ignore"]
+    out = exec("/usr/bin/security", ["find-generic-password", "-s", service, "-a", account, "-w"], {
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 15000
     });
-    const token = out.toString("utf8").trim();
-    return token.length > 0 ? token : null;
-  } catch {
-    return null;
+  } catch (error) {
+    if ((error as { status?: unknown } | null)?.status === SECURITY_ITEM_NOT_FOUND) return null;
+    throw new Error("Keychain read failed; not generating a new token. Unlock the login Keychain and retry.");
   }
+  const token = out.toString("utf8").trim();
+  return token.length > 0 ? token : null;
 }
 
 export function loadOrCreateHttpAuthToken(
