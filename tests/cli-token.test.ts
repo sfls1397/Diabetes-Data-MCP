@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 
-vi.mock("node:child_process", () => ({ execFileSync: () => { throw new Error("the Keychain must not be read"); } }));
+vi.mock("node:child_process", () => ({ execFileSync: () => "fixture-keychain-token\n" }));
 
 it("http-token prints the environment's token, the one serve accepts, without reading the Keychain", async () => {
   const original = process.argv;

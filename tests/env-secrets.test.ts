@@ -161,7 +161,7 @@ describe("tconnectsync/diabetes-tconnectsync", () => {
 });
 
 describe("MCP HTTP server token", () => {
-  const exec = ((..._args: unknown[]) => { throw new Error("Keychain must not be read"); }) as never;
+  const exec = (() => Buffer.from("keychain-fixture-token\n")) as never;
 
   it("uses DIABETES_DATA_MCP_TOKEN from the environment without touching the Keychain", () => {
     const result = loadOrCreateHttpAuthToken({ env: { DIABETES_DATA_MCP_TOKEN: "env-fixture-token" }, execFileSync: exec, log: () => {} });

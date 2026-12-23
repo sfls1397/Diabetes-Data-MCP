@@ -69,6 +69,18 @@ class DiagnosticsTests(unittest.TestCase):
                                     capture_output=True, text=True)
         self.assertEqual(result.returncode, 1)
         self.record(result.stderr, "startup", "unknown")
+        with tempfile.TemporaryDirectory() as directory:
+            binary = Path(directory) / "venv/bin/tconnectsync"
+            binary.parent.mkdir(parents=True)
+            binary.write_text("#!/bin/sh\n")
+            binary.chmod(0o700)
+            secrets = dict.fromkeys(["TCONNECT_EMAIL", "TCONNECT_PASSWORD", "PUMP_SERIAL_NUMBER", "NS_SECRET"], CANARY)
+            result = subprocess.run(["sh", str(root / "tconnectsync/diabetes-tconnectsync")],
+                                    env={**os.environ, **secrets, "DIABETES_TCONNECTSYNC_HOME": directory},
+                                    capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
+        self.record(result.stderr, "startup", "unknown")
 
     def test_recovered_pagination_error_keeps_existing_success_behavior(self):
         connection = sqlite3.connect(":memory:")
