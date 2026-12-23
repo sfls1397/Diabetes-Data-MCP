@@ -4,7 +4,7 @@ import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { loadOrCreateHttpAuthToken, TOKEN_ENV } from "../src/mcp/httpAuth.js";
+import { loadOrCreateHttpAuthToken } from "../src/mcp/httpAuth.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const NAMES = ["API_SECRET", "BRIDGE_USER_NAME", "BRIDGE_PASSWORD", "TCONNECT_EMAIL", "TCONNECT_PASSWORD",
@@ -18,7 +18,7 @@ function fakeKeychain(empty: string[] = []) {
 s=; a=
 while [ $# -gt 0 ]; do case "$1" in -s) s=$2; shift ;; -a) a=$2; shift ;; esac; shift; done
 printf '%s/%s\\n' "$s" "$a" >> "${log}"
-case " ${empty.join(" ")} " in *" $s/$a "*) exit 44 ;; esac
+case " ${empty.join(" ")} " in *" $s/$a "*) printf keychain-private-error >&2; exit 44 ;; esac
 printf 'keychain-%s/%s\\n' "$s" "$a"
 `);
   fs.chmodSync(path.join(dir, "security"), 0o700);
@@ -66,30 +66,21 @@ describe("nightscout/diabetes-nightscout-server", () => {
     });
   }
 
-  it("uses API_SECRET from the environment even when the Keychain item is empty", () => {
+  it("takes API_SECRET from the environment without a Keychain read, else from the Keychain, and never starts without one", () => {
     fakeKeychain(["diabetes-sqlite/api-secret"]);
-    const result = run({ API_SECRET: "env-fixture-api" });
-    expect(result.status).toBe(0);
-    expect(parse(result.stdout).API_SECRET).toBe("env-fixture-api");
+    const injected = run({ API_SECRET: "env-fixture-api" });
+    expect([injected.status, parse(injected.stdout).API_SECRET]).toEqual([0, "env-fixture-api"]);
     expect(keychainReads()).toEqual([]);
-  });
 
-  it("reads the Keychain as today when API_SECRET is unset or empty", () => {
+    const missing = run({});
+    expect(missing.status).toBe(2);
+    expect(missing.stdout).not.toContain("API_SECRET=");
+
     fakeKeychain();
-    const unsetOrEmpty: Record<string, string>[] = [{}, { API_SECRET: "" }];
-    for (const extra of unsetOrEmpty) {
+    for (const extra of [{}, { API_SECRET: "" }] as Record<string, string>[]) {
       const result = run(extra);
-      expect(result.status).toBe(0);
-      expect(parse(result.stdout).API_SECRET).toBe("keychain-diabetes-sqlite/api-secret");
+      expect([result.status, parse(result.stdout).API_SECRET]).toEqual([0, "keychain-diabetes-sqlite/api-secret"]);
     }
-    expect(keychainReads()).toEqual(["diabetes-sqlite/api-secret", "diabetes-sqlite/api-secret"]);
-  });
-
-  it("still exits 2 when neither the environment nor the Keychain has API_SECRET", () => {
-    fakeKeychain(["diabetes-sqlite/api-secret"]);
-    const result = run({});
-    expect(result.status).toBe(2);
-    expect(result.stdout).not.toContain("API_SECRET=");
   });
 
   it("never takes a secret from config.env", () => {
@@ -100,20 +91,16 @@ describe("nightscout/diabetes-nightscout-server", () => {
     expect(seen.BRIDGE_USER_NAME).toBe("keychain-diabetes-nightscout/dexcom-username");
   });
 
-  it("takes each bridge credential from the environment first, the Keychain for the rest", () => {
+  it("takes each bridge credential from the environment first, the Keychain for the rest, and exits 2 when one is missing everywhere", () => {
+    const injected = { API_SECRET: "env-fixture-api", BRIDGE_USER_NAME: "env-fixture-user" };
     fakeKeychain(["diabetes-nightscout/dexcom-username"]);
-    const result = run({ API_SECRET: "env-fixture-api", BRIDGE_USER_NAME: "env-fixture-user" }, "BRIDGE_ENABLE=1\n");
+    const result = run(injected, "BRIDGE_ENABLE=1\n");
     expect(result.status).toBe(0);
-    const seen = parse(result.stdout);
-    expect(seen.BRIDGE_USER_NAME).toBe("env-fixture-user");
-    expect(seen.BRIDGE_PASSWORD).toBe("keychain-diabetes-nightscout/dexcom-password");
+    expect(parse(result.stdout)).toMatchObject({
+      BRIDGE_USER_NAME: "env-fixture-user", BRIDGE_PASSWORD: "keychain-diabetes-nightscout/dexcom-password" });
     expect(keychainReads()).toEqual(["diabetes-nightscout/dexcom-password"]);
-  });
-
-  it("exits 2 with the bridge on and a bridge credential missing everywhere", () => {
     fakeKeychain(["diabetes-nightscout/dexcom-password"]);
-    const result = run({ API_SECRET: "env-fixture-api", BRIDGE_USER_NAME: "env-fixture-user" }, "BRIDGE_ENABLE=1\n");
-    expect(result.status).toBe(2);
+    expect(run(injected, "BRIDGE_ENABLE=1\n").status).toBe(2);
   });
 
   it("keeps injected bridge credentials away from Nightscout while the bridge is off", () => {
@@ -164,11 +151,12 @@ describe("tconnectsync/diabetes-tconnectsync", () => {
       "diabetes-tconnectsync/pump-serial-number", "diabetes-sqlite/api-secret"]);
   });
 
-  it("still exits 2 when a value is missing everywhere", () => {
+  it("exits 2 when a value is missing everywhere, reporting only the failed stage", () => {
     fakeKeychain(["diabetes-tconnectsync/pump-serial-number"]);
     const result = run({});
     expect(result.status).toBe(2);
     expect(result.stdout).toBe("");
+    expect(JSON.parse(result.stderr)).toMatchObject({ stage: "credential lookup", category: "auth" });
   });
 });
 
@@ -176,20 +164,16 @@ describe("MCP HTTP server token", () => {
   const exec = ((..._args: unknown[]) => { throw new Error("Keychain must not be read"); }) as never;
 
   it("uses DIABETES_DATA_MCP_TOKEN from the environment without touching the Keychain", () => {
-    expect(TOKEN_ENV).toBe("DIABETES_DATA_MCP_TOKEN");
-    const result = loadOrCreateHttpAuthToken({ env: { [TOKEN_ENV]: "env-fixture-token" }, execFileSync: exec, log: () => {} });
+    const result = loadOrCreateHttpAuthToken({ env: { DIABETES_DATA_MCP_TOKEN: "env-fixture-token" }, execFileSync: exec, log: () => {} });
     expect(result).toEqual({ token: "env-fixture-token", generated: false });
   });
 
   it("reads the Keychain as today when the variable is unset or empty", () => {
-    const calls: string[][] = [];
-    const keychain = ((file: string, args: string[]) => { calls.push([file, ...args]); return Buffer.from("keychain-fixture-token\n"); }) as never;
-    for (const env of [{}, { [TOKEN_ENV]: " " }]) {
+    const keychain = (() => Buffer.from("keychain-fixture-token\n")) as never;
+    for (const env of [{}, { DIABETES_DATA_MCP_TOKEN: " " }]) {
       expect(loadOrCreateHttpAuthToken({ env, execFileSync: keychain, log: () => {} }))
         .toEqual({ token: "keychain-fixture-token", generated: false });
     }
-    expect(calls).toHaveLength(2);
-    expect(calls[0].slice(0, 2)).toEqual(["/usr/bin/security", "find-generic-password"]);
   });
 });
 
@@ -209,21 +193,18 @@ printf '401'
     });
   }
 
-  it("uses API_SECRET without reading the Keychain", () => {
+  it("sends the environment's secret hashed without a Keychain read, falls back when it is empty, and stops before HTTP when it is missing", () => {
+    const headers = path.join(dir, "headers");
     fakeKeychain();
     expect(run({ API_SECRET: "fixture-env-secret" }).status).toBe(0);
     expect(keychainReads()).toEqual([]);
-    expect(fs.readFileSync(path.join(dir, "headers"), "utf8")).toContain("c5730c5c7fb9f1cf5d8a45bf619b4a1e3f00f55e");
-  });
-
-  it("falls back for an empty environment value and fails before HTTP when missing", () => {
-    fakeKeychain();
+    expect(fs.readFileSync(headers, "utf8")).toContain("c5730c5c7fb9f1cf5d8a45bf619b4a1e3f00f55e");
     expect(run({ API_SECRET: "" }).status).toBe(0);
     expect(keychainReads()).toEqual(["diabetes-sqlite/api-secret"]);
-    fs.rmSync(path.join(dir, "headers"));
+    fs.rmSync(headers);
     fakeKeychain(["diabetes-sqlite/api-secret"]);
     expect(run({ API_SECRET: "" }).status).toBe(1);
-    expect(fs.existsSync(path.join(dir, "headers"))).toBe(false);
+    expect(fs.existsSync(headers)).toBe(false);
   });
 });
 

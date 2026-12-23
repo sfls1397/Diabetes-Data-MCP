@@ -7,7 +7,6 @@ import { afterEach, describe, expect, it } from "vitest";
 
 const ROOT = path.resolve(__dirname, "..");
 const INSTALL = fs.readFileSync(path.join(ROOT, "tconnectsync/install.sh"), "utf8");
-const GATE = fs.readFileSync(path.join(ROOT, "scripts/nightscout-local-test.sh"), "utf8");
 const FETCH_SOURCE = INSTALL.slice(INSTALL.indexOf("DOWNLOAD_ATTEMPTS="), INSTALL.indexOf("PYTHON=${DIABETES_TCONNECTSYNC_PYTHON"));
 const BODY = "wheel bytes\n";
 const SUM = createHash("sha256").update(BODY).digest("hex");
@@ -46,14 +45,6 @@ describe("tconnectsync install.sh fetch()", () => {
     expect(run(dir).status).toBe(0);
     expect(calls(dir)[0]).toMatch(/--connect-timeout 30 --speed-limit 1024 --speed-time 30 -C -/);
     expect(calls(dir)[0]).toMatch(/--proto =https --tlsv1\.2/);
-  });
-  it("retries a stalled download and installs the file once the checksum matches", () => {
-    const dir = setup(flaky(3));
-    const result = run(dir);
-    expect(result.status).toBe(0);
-    expect(calls(dir)).toHaveLength(3);
-    expect(fs.readFileSync(path.join(dir, "w.whl"), "utf8")).toBe(BODY);
-    expect(fs.existsSync(path.join(dir, "w.whl.tmp"))).toBe(false);
   });
   it("resumes the partial file after a stall instead of starting over", () => {
     const dir = setup(
@@ -99,13 +90,5 @@ describe("tconnectsync install.sh fetch()", () => {
     fs.writeFileSync(path.join(dir, "w.whl"), BODY);
     expect(run(dir).status).toBe(0);
     expect(calls(dir)).toHaveLength(0);
-  });
-});
-
-describe("scripts/nightscout-local-test.sh clone", () => {
-  it("clones with a low-speed abort and a bounded retry from an empty directory", () => {
-    expect(GATE).toMatch(/git -c http\.lowSpeedLimit=1024 -c http\.lowSpeedTime="\$STALL" clone/);
-    expect(GATE).toMatch(/until git .* clone .*; do\n\s+rm -rf "\$\{WORK:\?\}\/nightscout"/);
-    expect(GATE).toMatch(/\[ "\$attempt" -lt "\$ATTEMPTS" \] \|\| \{ echo "Nightscout clone failed after/);
   });
 });

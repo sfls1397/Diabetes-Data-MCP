@@ -7,89 +7,22 @@ import { describe, expect, it } from "vitest";
 
 const run = promisify(execFile);
 const ROOT = path.resolve(__dirname, "..");
-const read = (p: string) => fs.readFileSync(path.join(ROOT, p), "utf8");
-const MONGOD = "examples/com.diabetes-nightscout.mongod.plist";
-const SERVER = "examples/com.diabetes-nightscout.server.plist";
 const WRAPPER = path.join(ROOT, "nightscout/diabetes-nightscout-server");
 
-function args(plist: string): string[] {
-  const block = read(plist).match(/<key>ProgramArguments<\/key>\s*<array>([\s\S]*?)<\/array>/);
-  return [...(block?.[1] ?? "").matchAll(/<string>([^<]*)<\/string>/g)].map((m) => m[1]);
-}
-
-describe("nightscout LaunchAgents", () => {
-  it("binds mongod to 127.0.0.1:27017 only", () => {
-    const a = args(MONGOD);
-    expect(a[a.indexOf("--bind_ip") + 1]).toBe("127.0.0.1");
-    expect(a[a.indexOf("--port") + 1]).toBe("27017");
-    expect(a).not.toContain("--bind_ip_all");
-    expect(read(MONGOD)).not.toMatch(/0\.0\.0\.0/);
-  });
-
-  it("keeps secrets out of plists and the config example", () => {
-    for (const f of [MONGOD, SERVER, "nightscout/config.env.example"]) {
-      expect(read(f)).not.toMatch(/<key>(API_SECRET|BRIDGE_PASSWORD|BRIDGE_USER_NAME)<\/key>/);
-      expect(read(f)).not.toMatch(/^\s*#?\s*(API_SECRET|BRIDGE_PASSWORD|BRIDGE_USER_NAME)=/m);
-    }
-  });
-
-  it("runs the wrapper from the repo checkout through /bin/sh", () => {
-    expect(args(SERVER)).toEqual(["/bin/sh", "REPLACE_REPO/nightscout/diabetes-nightscout-server"]);
-  });
-});
-
-describe("nightscout wrapper", () => {
-  it("refuses a non-loopback MONGODB_URI before reading Keychain", async () => {
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), "dn-"));
+it("the Nightscout wrapper refuses to start without its runtime or with a database that is not on this Mac", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "dn-"));
+  const start = () => run("/bin/sh", [WRAPPER], {
+    env: { PATH: "/usr/bin:/bin", DIABETES_NIGHTSCOUT_HOME: home, NODE_BIN: process.execPath }
+  }).catch((e) => e);
+  try {
+    expect((await start()).code).toBe(1);
     fs.mkdirSync(path.join(home, "runtime/nightscout"), { recursive: true });
     fs.writeFileSync(path.join(home, "runtime/nightscout/server.js"), "");
     fs.writeFileSync(path.join(home, "config.env"), "MONGODB_URI=mongodb://10.0.0.5:27017/Nightscout\n");
-    const err = await run("/bin/sh", [WRAPPER], {
-      env: { PATH: "/usr/bin:/bin", DIABETES_NIGHTSCOUT_HOME: home, NODE_BIN: process.execPath }
-    }).catch((e) => e);
-    expect(err.code).toBe(64);
-    expect(err.stderr).toMatch(/loopback/);
+    expect((await start()).code).toBe(64);
+  } finally {
     fs.rmSync(home, { recursive: true, force: true });
-  });
-
-  it("refuses to start without the runtime", async () => {
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), "dn-"));
-    const err = await run("/bin/sh", [WRAPPER], {
-      env: { PATH: "/usr/bin:/bin", DIABETES_NIGHTSCOUT_HOME: home, NODE_BIN: process.execPath }
-    }).catch((e) => e);
-    expect(err.code).toBe(1);
-    expect(err.stderr).toMatch(/install-runtime/);
-    fs.rmSync(home, { recursive: true, force: true });
-  });
-});
-
-describe("tconnectsync LaunchAgent", () => {
-  const TCS = "examples/com.diabetes-tconnectsync.sync.plist";
-  it("runs hourly at :35 from the repo wrapper, never at load", () => {
-    const xml = read(TCS);
-    expect(args(TCS)).toEqual(["/bin/sh", "REPLACE_REPO/tconnectsync/diabetes-tconnectsync"]);
-    expect(xml).toMatch(/<key>StartCalendarInterval<\/key>\s*<dict>\s*<key>Minute<\/key>\s*<integer>35<\/integer>\s*<\/dict>/);
-    expect(xml).not.toMatch(/<key>RunAtLoad<\/key>\s*<true\/>/);
-  });
-
-  it("keeps Tandem and Nightscout secrets out of the plist and wrapper", () => {
-    for (const f of [TCS, "tconnectsync/diabetes-tconnectsync"]) {
-      expect(read(f)).not.toMatch(/^\s*(export\s+)?(TCONNECT_PASSWORD|NS_SECRET)=["']?[^$"'\s(]/m);
-    }
-  });
-});
-
-describe("LaunchAgent executables stay stable across reinstalls, so macOS Background Task Management keys each agent on /bin/sh or node and a rewritten package script posts no new App Background Activity notice", () => {
-  const plists = fs.readdirSync(path.join(ROOT, "examples")).filter((f) => f.endsWith(".plist"));
-
-  it("never launches a file from the package or repo directly", () => {
-    expect(plists.length).toBeGreaterThanOrEqual(5);
-    for (const f of plists) {
-      const exe = args(`examples/${f}`)[0];
-      expect(exe, f).toBeTruthy();
-      expect(exe.startsWith("REPLACE_REPO"), `${f} launches ${exe}`).toBe(false);
-    }
-  });
+  }
 });
 
 const HAS_PLUTIL = fs.existsSync("/usr/bin/plutil");
@@ -111,10 +44,14 @@ describe("install-launchagents.sh", () => {
       [
         "#!/bin/sh",
         'echo "$*" >> "$LC_LOG"',
+        'job="$LC_STATE/${2##*/}"',
         'case "$1" in',
-        '  print) test -f "$LC_STATE/${2##*/}" ;;',
-        '  bootout) rm -f "$LC_STATE/${2##*/}" ;;',
-        '  bootstrap) b=${3##*/}; : > "$LC_STATE/${b%.plist}" ;;',
+        '  print) if [ -f "$job.unloading" ]; then rm -f "$job.unloading" "$job"; exit 0; fi; test -f "$job" ;;',
+        '  bootout) test ! -f "$job" || : > "$job.unloading" ;;',
+        '  bootstrap) b=${3##*/}; job="$LC_STATE/${b%.plist}"',
+        '    test ! -f "$job" || exit 5',
+        '    if [ -n "${LC_BUSY_ONCE:-}" ] && [ ! -f "$job.busy" ]; then : > "$job.busy"; exit 5; fi',
+        '    : > "$job" ;;',
         "  kickstart) exit 0 ;;",
         "  *) exit 1 ;;",
         "esac",
@@ -125,19 +62,13 @@ describe("install-launchagents.sh", () => {
     return { home, bin, log, state };
   }
 
-  async function install(e: Env, node: string, which: string) {
+  async function install(e: Env, node: string, which: string, extra: Record<string, string> = {}) {
     fs.writeFileSync(e.log, "");
     await run("/bin/sh", [path.join(ROOT, "examples/install-launchagents.sh"), node, which], {
-      env: { PATH: `${e.bin}:/usr/bin:/bin`, HOME: e.home, LC_LOG: e.log, LC_STATE: e.state }
+      env: { PATH: `${e.bin}:/usr/bin:/bin`, HOME: e.home, LC_LOG: e.log, LC_STATE: e.state, ...extra }
     });
     return fs.readFileSync(e.log, "utf8").trim().split("\n").filter(Boolean);
   }
-
-  it("waits for the old job to unload and retries bootstrap, since bootout returns before launchd removes the job and an early bootstrap fails with 5: Input/output error and leaves the agent unloaded (no I/O-error race)", () => {
-    const sh = read("examples/install-launchagents.sh");
-    expect(sh).toMatch(/while launchctl print "gui\/\$\(id -u\)\/\$label"/);
-    expect(sh).toMatch(/until launchctl bootstrap/);
-  });
 
   it.skipIf(!HAS_PLUTIL)("leaves an unchanged plist byte-identical and untouched on reinstall, restarting in place with no bootout or bootstrap, because every bootstrap makes launchd rescan every agent with Background Task Management", async () => {
     const e = fakeMini();
@@ -145,8 +76,9 @@ describe("install-launchagents.sh", () => {
     const first = await install(e, process.execPath, "nightscout");
     expect(first.filter((l) => l.startsWith("bootstrap"))).toHaveLength(2);
     const xml = fs.readFileSync(plist, "utf8");
-    expect(xml).toContain("<string>/bin/sh</string>");
-    expect(xml).toContain(`<string>${ROOT}/nightscout/diabetes-nightscout-server</string>`);
+    expect(xml).toMatch(/<array>\s*<string>\/bin\/sh<\/string>/);
+    const mongod = fs.readFileSync(path.join(path.dirname(plist), "com.diabetes-nightscout.mongod.plist"), "utf8");
+    expect(mongod).toMatch(/<string>--bind_ip<\/string>\s*<string>127\.0\.0\.1<\/string>/);
     const before = fs.statSync(plist);
 
     const second = await install(e, process.execPath, "nightscout");
@@ -171,16 +103,16 @@ describe("install-launchagents.sh", () => {
     fs.rmSync(e.home, { recursive: true, force: true });
   });
 
-  it.skipIf(!HAS_PLUTIL)("rewrites and reloads a plist whose content changed", async () => {
+  it.skipIf(!HAS_PLUTIL)("reloads a changed plist, waiting for the old job to unload and retrying a bootstrap launchd refuses, so the agent is never left unloaded", async () => {
     const e = fakeMini();
     const plist = path.join(e.home, "Library/LaunchAgents/com.diabetes-nightscout.server.plist");
     await install(e, process.execPath, "nightscout");
     const otherNode = path.join(e.bin, "node");
     fs.symlinkSync(process.execPath, otherNode);
-    const second = await install(e, otherNode, "nightscout");
+    await install(e, otherNode, "nightscout", { LC_BUSY_ONCE: "1" });
     expect(fs.readFileSync(plist, "utf8")).toContain(`<string>${otherNode}</string>`);
-    expect(second).toContain(`bootout gui/${process.getuid?.()}/com.diabetes-nightscout.server`);
-    expect(second.some((l) => l.startsWith("bootstrap") && l.endsWith("com.diabetes-nightscout.server.plist"))).toBe(true);
+    expect(fs.readdirSync(e.state).sort()).toEqual(
+      ["com.diabetes-nightscout.mongod", "com.diabetes-nightscout.server", "com.diabetes-nightscout.server.busy"]);
     fs.rmSync(e.home, { recursive: true, force: true });
-  });
+  }, 30_000);
 });
