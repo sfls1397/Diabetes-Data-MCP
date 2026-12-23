@@ -74,9 +74,11 @@ class DiagnosticsTests(unittest.TestCase):
             binary.parent.mkdir(parents=True)
             binary.write_text("#!/bin/sh\n")
             binary.chmod(0o700)
+            (binary.parent / "security").symlink_to("/usr/bin/false")
             secrets = dict.fromkeys(["TCONNECT_EMAIL", "TCONNECT_PASSWORD", "PUMP_SERIAL_NUMBER", "NS_SECRET"], CANARY)
             result = subprocess.run(["sh", str(root / "tconnectsync/diabetes-tconnectsync")],
-                                    env={**os.environ, **secrets, "DIABETES_TCONNECTSYNC_HOME": directory},
+                                    env={**os.environ, **secrets, "DIABETES_TCONNECTSYNC_HOME": directory,
+                                         "PATH": f"{binary.parent}:/usr/bin:/bin"},
                                     capture_output=True, text=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(result.stdout, "")
