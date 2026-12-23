@@ -49,6 +49,7 @@
     "prepare": "tsc",
     "start": "node dist/cli.js",
     "serve": "node dist/cli.js serve",
+    "pretest": "bash .cursor/install-lint.sh",
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
