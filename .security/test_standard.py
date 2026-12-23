@@ -65,7 +65,7 @@ class Standard(unittest.TestCase):
             foreign = commit('probe@users.noreply.github.com.invalid')
             run(['git', 'checkout', '-q', 'main'])
             (tools / 'gitleaks').write_text('#!/bin/sh\nrange=--all\nfor arg in "$@"; do case "$arg" in --log-opts=*) range=${arg#--log-opts=} ;; esac; done\n'
-                                            'if git rev-list $range | grep -q ' + foreign + '; then exit 1; fi\n')
+                                            'if [ -f refuse ] || git rev-list $range | grep -q ' + foreign + '; then exit 1; fi\n')
             (tools / 'gitleaks').chmod(0o755)
             scans = [args for args in [step[1] for step in runner.STANDARD] + merge.full_gates()
                      if args[0] == 'gitleaks' or 'history' in args]
@@ -81,6 +81,8 @@ class Standard(unittest.TestCase):
             blocked = push(clean, 'refs/heads/scratch %s refs/heads/scratch %s\n' % (foreign, zero))
             self.assertNotEqual(blocked.returncode, 0)
             self.assertIn(foreign[:12], blocked.stdout)
+            (root / 'refuse').touch()
+            self.assertNotEqual(push(clean).returncode, 0, 'a push gitleaks refuses')
             (root / 'unsafe').touch()
             self.assertNotEqual(push(clean).returncode, 0)
             run(['git', 'checkout', '-q', 'scratch'])

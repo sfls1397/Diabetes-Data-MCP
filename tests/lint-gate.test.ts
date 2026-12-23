@@ -103,7 +103,7 @@ describe("the lint step of the gate", () => {
       "comments no-comment security/tool.py:5",
       "comments no-comment bin/tool.sh:2",
     ]) {
-      expect(run.out).toContain(finding);
+      expect(run.out).toContain(`lint BLOCKED: ${finding}`);
     }
     expect(run.out).not.toContain("src/old.ts");
   });

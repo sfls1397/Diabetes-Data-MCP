@@ -85,6 +85,7 @@ class SuiteSwitch(unittest.TestCase):
                 self.assertTrue(gate.record('owner/repo', 'a' * 40, '7', [('Gitleaks full history', True, 3), (name, True, 0)], ('x', 'y')))
             status = next(part for part in sent if part.startswith('description='))
             self.assertEqual('NOT RUN' in status, not_run)
+            self.assertIn('| %s | %s |' % (name, 'NOT RUN (changed files parse)' if not_run else 'PASS'), sent[-1])
             self.assertEqual(gate.SUITE_NOT_RUN in sent[-1], not_run)
 
 
