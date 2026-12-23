@@ -6,6 +6,7 @@ import path from "node:path";
 
 const root = path.resolve(import.meta.dirname, "..");
 const setup = [
+  ".githooks/pre-commit",
   ".security/lint.py",
   ".cursor/install-lint.sh",
   ".lint/ruff.toml",
@@ -51,6 +52,18 @@ function lint(mode: string, against?: string): { status: number | null; out: str
   delete env["LOCAL_GATE_BASE"];
   if (against) env["LOCAL_GATE_BASE"] = against;
   const run = spawnSync("python3", [".security/lint.py", mode], { cwd: dir, env, encoding: "utf8" });
+  return { status: run.status, out: run.stdout + run.stderr };
+}
+
+function commitHook(): { status: number | null; out: string } {
+  write({ ".security/metadata.py": "", ".security/scan.py": "" });
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "lint-hook-home-"));
+  fs.mkdirSync(path.join(home, ".local/bin"), { recursive: true });
+  fs.writeFileSync(path.join(home, ".local/bin/gitleaks"), "#!/bin/sh\n", { mode: 0o755 });
+  const lintHome = process.env["DIABETES_LINT_HOME"] || path.join(os.homedir(), ".local/share/repo-lint/diabetes-data-mcp");
+  const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, DIABETES_LINT_HOME: lintHome };
+  const run = spawnSync("sh", [".githooks/pre-commit"], { cwd: dir, env, encoding: "utf8" });
+  fs.rmSync(home, { recursive: true, force: true });
   return { status: run.status, out: run.stdout + run.stderr };
 }
 
@@ -144,16 +157,16 @@ describe("the lint step of the gate", () => {
     }
   });
 
-  it("checks what the commit hook has staged, not the worktree", { timeout }, () => {
+  it("blocks a staged finding in the commit hook, and checks what is staged, not the worktree", { timeout }, () => {
     write({ "src/index.ts": "// staged\nexport const answer = 42;\n" });
     git("add", "src/index.ts");
     write({ "src/index.ts": "export const answer = 42;\n", "src/old.ts": "export const kept = 1; // an old comment\nexport const more = 2;\n" });
-    const bad = lint("staged");
+    const bad = commitHook();
     expect(bad.status, bad.out).toBe(1);
     expect(bad.out).toContain("comments no-comment src/index.ts:1");
     git("add", "src");
     write({ "src/index.ts": "// unstaged\nexport const answer = 42;\n" });
-    const good = lint("staged");
+    const good = commitHook();
     expect(good.status, good.out).toBe(0);
   });
 });

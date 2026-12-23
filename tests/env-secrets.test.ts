@@ -175,6 +175,29 @@ describe("MCP HTTP server token", () => {
         .toEqual({ token: "keychain-fixture-token", generated: false });
     }
   });
+
+  it("only a missing Keychain item (exit 44) makes a new token; a locked or failing Keychain is an error in bounded time", () => {
+    for (const status of [44, 36, 51, 1, undefined]) {
+      const commands: string[] = [];
+      let timeout: unknown;
+      const exec = ((_file: string, args: string[], options: { timeout?: number }) => {
+        commands.push(args[0]);
+        if (args[0] !== "find-generic-password") return Buffer.from("");
+        timeout = options.timeout;
+        throw Object.assign(new Error("security failed FAKE_KEYCHAIN_TOKEN"), { status });
+      }) as never;
+      let outcome = "";
+      try {
+        outcome = String(loadOrCreateHttpAuthToken({ env: {}, execFileSync: exec, log: () => {} }).generated);
+      } catch (error) {
+        outcome = String(error);
+      }
+      expect(commands).toEqual(status === 44 ? ["find-generic-password", "-i"] : ["find-generic-password"]);
+      expect(outcome).toMatch(status === 44 ? /^true$/ : /Keychain read failed/);
+      expect(outcome).not.toContain("FAKE");
+      expect(timeout).toBeGreaterThan(0);
+    }
+  });
 });
 
 describe("Nightscout prove credentials", () => {
