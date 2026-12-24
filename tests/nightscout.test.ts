@@ -41,9 +41,11 @@ it("the Nightscout runtime installer refuses a Node older than its dependencies 
   }
 });
 
-it("the MCP server is not installed as a Background job, which macOS throttles until tool calls time out while /health still answers", () => {
-  const plist = fs.readFileSync(path.join(ROOT, "examples/com.diabetes-mcp.server.plist"), "utf8");
-  expect(plist).toMatch(/<key>ProcessType<\/key>\s*<string>Standard<\/string>/);
+it("the MCP server, the SQLite sync and Nightscout are not installed as Background jobs, which macOS throttles until tool calls time out and the archive goes stale on a busy Mac", () => {
+  for (const label of ["com.diabetes-mcp.server", "com.diabetes-sqlite.sync", "com.diabetes-nightscout.server"]) {
+    const plist = fs.readFileSync(path.join(ROOT, `examples/${label}.plist`), "utf8");
+    expect(plist, label).toMatch(/<key>ProcessType<\/key>\s*<string>Standard<\/string>/);
+  }
 });
 
 const HAS_PLUTIL = fs.existsSync("/usr/bin/plutil");
