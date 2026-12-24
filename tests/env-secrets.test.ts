@@ -212,7 +212,8 @@ printf '401'
     for (const executable of ["lsof", "curl", "node-probe"]) fs.chmodSync(path.join(dir, executable), 0o700);
     return spawnSync("/bin/sh", [path.join(ROOT, "nightscout/prove.sh")], {
       env: baseEnv({ NODE_BIN: path.join(dir, "node-probe"), DIABETES_NIGHTSCOUT_HOME: dir, ...extra }),
-      encoding: "utf8"
+      encoding: "utf8",
+      timeout: 30_000
     });
   }
 
