@@ -41,8 +41,8 @@ it("the Nightscout runtime installer refuses a Node older than its dependencies 
   }
 });
 
-it("the MCP server, the SQLite sync and Nightscout are not installed as Background jobs, which macOS throttles until tool calls time out and the archive goes stale on a busy Mac", () => {
-  for (const label of ["com.diabetes-mcp.server", "com.diabetes-sqlite.sync", "com.diabetes-nightscout.server"]) {
+it("the MCP server, the SQLite sync, Nightscout and its MongoDB are not installed as Background jobs, which macOS throttles until tool calls time out and the archive goes stale on a busy Mac", () => {
+  for (const label of ["com.diabetes-mcp.server", "com.diabetes-sqlite.sync", "com.diabetes-nightscout.server", "com.diabetes-nightscout.mongod"]) {
     const plist = fs.readFileSync(path.join(ROOT, `examples/${label}.plist`), "utf8");
     expect(plist, label).toMatch(/<key>ProcessType<\/key>\s*<string>Standard<\/string>/);
   }
