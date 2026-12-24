@@ -229,6 +229,19 @@ printf '401'
     expect(run({ API_SECRET: "" }).status).toBe(1);
     expect(fs.existsSync(headers)).toBe(false);
   });
+
+  it("takes the secret from infisical-run when the environment and the Keychain have none, and asks it only once", () => {
+    const asked = path.join(dir, "infisical-asked");
+    const stub = (supply: string) => fs.writeFileSync(path.join(dir, "infisical-run"),
+      `#!/bin/sh\nprintf '%s\\n' "$1" >> "${asked}"\nshift 2\n${supply} exec "$@"\n`, { mode: 0o700 });
+    fakeKeychain(["diabetes-sqlite/api-secret"]);
+    stub("API_SECRET=fixture-env-secret");
+    expect(run({ API_SECRET: "" }).status).toBe(0);
+    expect(fs.readFileSync(path.join(dir, "headers"), "utf8")).toContain("c5730c5c7fb9f1cf5d8a45bf619b4a1e3f00f55e");
+    stub("");
+    expect(run({ API_SECRET: "" }).status).toBe(1);
+    expect(fs.readFileSync(asked, "utf8")).toBe("diabetes-nightscout\ndiabetes-nightscout\n");
+  });
 });
 
 it("proves the sync prefers NIGHTSCOUT_URL and NIGHTSCOUT_API_SECRET, each on its own", () => {

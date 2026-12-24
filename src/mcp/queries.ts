@@ -238,13 +238,18 @@ function storedCount(db: DatabaseSync, meta: Record<string, string>, table: stri
 }
 
 function sgvSpan(db: DatabaseSync): { min: number | null; max: number | null } {
-  const r = db.prepare("SELECT MIN(date_ms) AS lo, MAX(date_ms) AS hi FROM sgv").get() as Row;
+  const r = db
+    .prepare("SELECT (SELECT MIN(date_ms) FROM sgv) AS lo, (SELECT MAX(date_ms) FROM sgv) AS hi")
+    .get() as Row;
   return { min: num(r.lo), max: num(r.hi) };
 }
 
 function treatmentSpan(db: DatabaseSync): { min: string | null; max: string | null } {
   const r = db
-    .prepare("SELECT MIN(created_at) AS lo, MAX(created_at) AS hi FROM treatments WHERE created_at != ''")
+    .prepare(
+      `SELECT (SELECT MIN(created_at) FROM treatments WHERE created_at != '') AS lo,
+              (SELECT MAX(created_at) FROM treatments WHERE created_at != '') AS hi`
+    )
     .get() as Row;
   return { min: (r.lo as string) ?? null, max: (r.hi as string) ?? null };
 }
@@ -534,10 +539,15 @@ export function runGetRangeStats(db: DatabaseSync, args: Record<string, unknown>
 export function runGetCoverage(db: DatabaseSync, args: Record<string, unknown>): string {
   const span = sgvSpan(db);
   const tx = treatmentSpan(db);
+  const meta = metaMap(db);
   const base: Row = {
     timezone: TIMEZONE,
-    sgv: { earliest: stamp(span.min), latest: stamp(span.max), count: count(db, "sgv") },
-    treatments: { earliest: treatmentStamp(tx.min), latest: treatmentStamp(tx.max), count: count(db, "treatments") }
+    sgv: { earliest: stamp(span.min), latest: stamp(span.max), count: storedCount(db, meta, "sgv").n },
+    treatments: {
+      earliest: treatmentStamp(tx.min),
+      latest: treatmentStamp(tx.max),
+      count: storedCount(db, meta, "treatments").n
+    }
   };
   let from = assertYmd(args.date_from, "date_from");
   let to = assertYmd(args.date_to, "date_to");
