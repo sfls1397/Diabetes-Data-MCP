@@ -29,7 +29,7 @@
   <key>ThrottleInterval</key>
   <integer>10</integer>
   <key>ProcessType</key>
-  <string>Background</string>
+  <string>Standard</string>
   <key>WorkingDirectory</key>
   <string>REPLACE_HOME/.diabetes-data/nightscout</string>
   <key>StandardOutPath</key>
