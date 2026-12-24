@@ -33,6 +33,8 @@ export const WRITER = "com.diabetes-sqlite.sync (every minute)";
 const STALE_AFTER_HOURS = 1;
 const CGM_SLOT_MS = 5 * 60_000;
 const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
+const ROWID_SEEK_MAX_DAYS = 31;
 
 type Row = Record<string, unknown>;
 
@@ -562,7 +564,14 @@ export function runGetCoverage(db: DatabaseSync, args: Record<string, unknown>):
   const lowThreshold = clampLimit(args.low_threshold, 200, 100_000);
   const limit = clampLimit(args.limit, 200, 2000);
 
-  const countStmt = db.prepare("SELECT COUNT(*) AS n FROM sgv WHERE date_ms >= ? AND date_ms < ?");
+  const window = dayRangeMs(from, to);
+  const time = days.length <= ROWID_SEEK_MAX_DAYS ? "date_ms" : "+date_ms";
+  const hourly = db
+    .prepare(
+      `SELECT date_ms / ${HOUR_MS} AS hour, COUNT(*) AS n FROM sgv WHERE ${time} >= ? AND ${time} < ? GROUP BY hour`
+    )
+    .all(window.startMs, window.endMs) as Row[];
+  const perHour = new Map(hourly.map((r) => [Number(r.hour), Number(r.n)]));
   const dailyDays = new Set(
     (db.prepare("SELECT day FROM daily_stats WHERE day >= ? AND day <= ?").all(from, to) as Row[]).map((r) => String(r.day))
   );
@@ -572,7 +581,8 @@ export function runGetCoverage(db: DatabaseSync, args: Record<string, unknown>):
   let daysWithData = 0;
   for (const day of days) {
     const { startMs, endMs } = dayRangeMs(day, day);
-    const n = Number((countStmt.get(startMs, endMs) as Row).n);
+    let n = 0;
+    for (let hour = startMs / HOUR_MS; hour < endMs / HOUR_MS; hour++) n += perHour.get(hour) ?? 0;
     if (n === 0) missing.push(day);
     else {
       daysWithData++;
@@ -596,15 +606,14 @@ export function runGetCoverage(db: DatabaseSync, args: Record<string, unknown>):
   };
   if (bool(args.include_gaps)) {
     const gapMinutes = clampLimit(args.gap_minutes, 30, 100_000);
-    const { startMs, endMs } = dayRangeMs(from, to);
     const gaps = db
       .prepare(
         `SELECT prev, date_ms FROM (
-           SELECT date_ms, LAG(date_ms) OVER (ORDER BY date_ms) AS prev
-           FROM sgv WHERE date_ms >= ? AND date_ms < ?
+           SELECT date_ms, LAG(date_ms) OVER (ORDER BY ${time}) AS prev
+           FROM sgv WHERE ${time} >= ? AND ${time} < ?
          ) WHERE prev IS NOT NULL AND date_ms - prev > ? ORDER BY prev`
       )
-      .all(startMs, endMs, gapMinutes * 60_000) as Row[];
+      .all(window.startMs, window.endMs, gapMinutes * 60_000) as Row[];
     out.gap_minutes = gapMinutes;
     out.gaps_count = gaps.length;
     out.gaps = gaps.slice(0, limit).map((g) => {

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { openDatabaseForFixture } from "../src/db/open.js";
 import { callTool } from "../src/mcp/queries.js";
 import { createFixture } from "./fixture.js";
@@ -164,6 +164,29 @@ describe("get_coverage", () => {
   it("lists days with no readings inside an explicit window", () => {
     const r = call("get_coverage", { date_from: "2025-10-30", date_to: "2025-11-01" });
     expect(r.missing_days).toEqual(["2025-10-30", "2025-10-31"]);
+  });
+
+  it("counts an undated long span from the sgv time index, so a cold read of the wide rows cannot hold up other calls", () => {
+    const own = createFixture();
+    const write = openDatabaseForFixture(own.path);
+    write.exec("INSERT INTO sgv (date_ms, date_string, sgv) VALUES (1735711200000, '2025-01-01T06:00:00.000Z', 100)");
+    write.close();
+    const prepared = vi.spyOn(own.db, "prepare");
+    const r = JSON.parse(callTool(own.db, "get_coverage", { low_threshold: 1000, include_gaps: true }, own.path));
+    const reads = prepared.mock.calls.map(([sql]) => sql).filter((sql) => /FROM sgv WHERE/.test(sql));
+    prepared.mockRestore();
+    expect(r.low_days).toEqual([
+      { day: "2025-01-01", sgv_count: 1 },
+      { day: "2025-11-01", sgv_count: 288 },
+      { day: "2025-11-02", sgv_count: 300 },
+      { day: "2025-11-03", sgv_count: 276 }
+    ]);
+    expect(r.gaps_count).toBe(2);
+    expect(reads).toHaveLength(2);
+    for (const sql of reads) {
+      const plan = own.db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all().map((row) => String(row.detail));
+      expect(plan.join("; ")).toContain("COVERING INDEX idx_sgv_date_string");
+    }
   });
 });
 
