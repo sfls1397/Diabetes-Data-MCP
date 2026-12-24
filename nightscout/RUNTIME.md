@@ -12,7 +12,7 @@ APNs uses apns2 token authentication instead of node-forge-backed certificate
 parsing; Nightscout's Loop sender already uses token authentication only.
 Payloads and production/sandbox routing are preserved. Regression tests run
 without sending any actual notification or remote therapy command.
-Axios 0.34.0 preserves the legacy cookie-jar interface; nightscout-connect uses
+Axios 0.36.0 preserves the legacy cookie-jar interface; nightscout-connect uses
 Axios 1.23.0. Existing BRIDGE credentials are migrated by upstream v15.0.8 to
 nightscout-connect's Dexcom Share reader. Only one live instance polls Share.
 

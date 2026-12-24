@@ -64,4 +64,18 @@ describe('Nightscout repair boundaries', () => {
       fs.rmSync(temporary, { recursive: true, force: true });
     }
   });
+
+  it('locks no runtime axios copy inside the GHSA-26pv-57r2-4g6r slash-only baseURL bypass range', () => {
+    const lock = JSON.parse(fs.readFileSync(path.join(root, 'nightscout/runtime-profile/package-lock.json'), 'utf8')) as {
+      packages: Record<string, { version: string }>;
+    };
+    const versions = Object.entries(lock.packages)
+      .filter(([location]) => location.endsWith('node_modules/axios'))
+      .map(([, entry]) => entry.version);
+    expect(versions.length).toBeGreaterThan(0);
+    expect(versions.filter((version) => {
+      const [major = 0, minor = 0] = version.split('.').map(Number);
+      return major === 0 ? minor < 36 : major === 1 && minor < 22;
+    })).toEqual([]);
+  });
 });

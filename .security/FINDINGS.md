@@ -48,6 +48,8 @@ December 9 review (Main Scan Watch, mongodb critical): GHSA-qmhq-mh7j-xr7c (SRV 
 
 December 17 review (Main Scan Watch, semver moderate): GHSA-rfgr-cjwv-66j6 (ReDoS in range parsing, affects semver 6.0.0 up to 6.3.2 and 7.0.0 up to 7.8.6) reached the Nightscout runtime profile. Remediated instead of excepted: the profile's lock moves semver 6.3.1 to 6.3.2 and every nested 7.8.0 copy to 7.8.6, inside the existing ranges, so `package.json` is unchanged. No exception was added. Lock regenerated with npm 10.9.4.
 
+December 23 review (Main Scan Watch, axios moderate): GHSA-26pv-57r2-4g6r (slash-only `baseURL` bypass, affects axios below 0.36.0 and 1.0.0 up to 1.22.0) reached the Nightscout runtime profile's 0.x copy, used by `minimed-connect-to-nightscout`. Remediated instead of excepted: the four 0.34.0 pins move to 0.36.0, and the lock drops `proxy-from-env`, which 0.36.0 no longer depends on. `nightscout-connect` already holds 1.23.0. No exception was added. Only the lock's `axios` entries were edited, because a full npm regeneration also re-hoists unrelated packages.
+
 ## Separately installed Nightscout runtime
 
 November 3 review (privacy-safe sync diagnostics, 1.2.3): the existing Nightscout
