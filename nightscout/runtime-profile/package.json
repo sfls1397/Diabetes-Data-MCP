@@ -159,7 +159,7 @@
   },
   "devDependencies": {
     "@types/tough-cookie": "^4.0.0",
-    "axios": "0.34.0",
+    "axios": "0.36.0",
     "babel-eslint": "^10.1.0",
     "csv-parse": "^4.12.0",
     "dompurify": "^3.4.2",
@@ -211,7 +211,7 @@
     "minimatch@^5.0.0": {
       "brace-expansion": "2.1.7"
     },
-    "axios": "0.34.0",
+    "axios": "0.36.0",
     "form-data": "4.0.6",
     "browserslist": "4.29.3",
     "compression": "1.8.2",
@@ -223,7 +223,7 @@
     "brace-expansion@^2.0.0": "2.1.7",
     "brace-expansion@^1.0.0": "1.1.13",
     "minimed-connect-to-nightscout": {
-      "axios": "0.34.0",
+      "axios": "0.36.0",
       "tough-cookie": "4.1.4"
     },
     "nightscout-connect": {
@@ -231,7 +231,7 @@
     },
     "tough-cookie": "4.1.4",
     "axios-cookiejar-support@1.0.1": {
-      "axios": "0.34.0",
+      "axios": "0.36.0",
       "tough-cookie": "4.1.4"
     },
     "axios-cookiejar-support@4.0.7": {
