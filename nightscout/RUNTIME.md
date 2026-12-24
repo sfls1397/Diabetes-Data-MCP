@@ -26,9 +26,18 @@ development-only lint/watch dependencies are pruned from the installed runtime.
 audits it, prunes development dependencies, and switches the managed symlink
 only after success. Existing runtime directories remain for rollback. Restore
 the preceding symlink and restart the server if a cutover smoke check fails.
-Keep credentials in Keychain and configuration/data owner-only. MongoDB,
+Credentials come from the environment (a secrets manager such as `infisical-run`)
+or else the Keychain; keep configuration and data owner-only. `prove.sh` hands
+itself to `infisical-run diabetes-nightscout` when neither has the API secret and
+that command is installed. `install-runtime.sh` refuses a Node older than
+`runtime-profile/package.json` `engines.node`. MongoDB,
 tconnectsync, SQLite synchronization and MCP keep their existing data stores
 and schedules; this repair does not migrate or delete clinical records.
+
+To clear an advisory, raise the exact pin or `overrides` entry and change only
+the affected entries in `runtime-profile/package-lock.json`: a whole-lock
+`npm update --package-lock-only` moves unrelated packages. Then run
+`python3 .security/scan.py all`.
 
 To change upstream, update the commit, source hashes, dependency profile and
 tests together. Never bypass a source mismatch or audit failure, and never

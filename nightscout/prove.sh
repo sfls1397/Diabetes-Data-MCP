@@ -12,6 +12,11 @@ SECRET=${API_SECRET:-}
 if [ -z "$SECRET" ]; then
   SECRET=$(security find-generic-password -s diabetes-sqlite -a api-secret -w 2>/dev/null) || SECRET=
 fi
+if [ -z "$SECRET" ] && [ -z "${DIABETES_PROVE_WRAPPED:-}" ] && command -v infisical-run >/dev/null 2>&1; then
+  DIABETES_PROVE_WRAPPED=1
+  export DIABETES_PROVE_WRAPPED
+  exec infisical-run diabetes-nightscout -- /bin/sh "$0" "$@"
+fi
 [ -n "$SECRET" ] || { echo "FAIL  API_SECRET and Keychain diabetes-sqlite/api-secret missing"; exit 1; }
 H=$(printf '%s' "$SECRET" | shasum -a 1 | cut -d' ' -f1)
 unset SECRET

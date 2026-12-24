@@ -25,6 +25,27 @@ it("the Nightscout wrapper refuses to start without its runtime or with a databa
   }
 });
 
+it("the Nightscout runtime installer refuses a Node older than its dependencies need, before downloading anything", async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "dn-node-"));
+  const node = path.join(home, "node");
+  fs.writeFileSync(node, "#!/bin/sh\necho 20.11.0\n", { mode: 0o755 });
+  try {
+    const failed = await run("/bin/sh", [path.join(ROOT, "nightscout/install-runtime.sh"), node], {
+      env: { PATH: "/usr/bin:/bin", HOME: home }
+    }).catch((e) => e);
+    expect(failed.code).toBe(1);
+    expect(failed.stderr).toMatch(/Node \d+\.\d+\.\d+\+ required, found 20\.11\.0/);
+    expect(fs.existsSync(path.join(home, ".diabetes-data"))).toBe(false);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+it("the MCP server is not installed as a Background job, which macOS throttles until tool calls time out while /health still answers", () => {
+  const plist = fs.readFileSync(path.join(ROOT, "examples/com.diabetes-mcp.server.plist"), "utf8");
+  expect(plist).toMatch(/<key>ProcessType<\/key>\s*<string>Standard<\/string>/);
+});
+
 const HAS_PLUTIL = fs.existsSync("/usr/bin/plutil");
 
 describe("install-launchagents.sh", () => {

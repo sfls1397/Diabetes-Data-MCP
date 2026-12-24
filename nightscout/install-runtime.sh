@@ -12,7 +12,12 @@ NS_COMMIT=92d0834219aa771b5837dbcbf1baeb839a200cf6
 NS_REPO=https://github.com/nightscout/cgm-remote-monitor.git
 
 NODE=${1:-$(command -v node || true)}
-test -x "$NODE" || { echo "Node 20+ binary not found; pass its absolute path" >&2; exit 1; }
+test -x "$NODE" || { echo "Node binary not found; pass its absolute path" >&2; exit 1; }
+NODE_MIN=$(sed -n 's/.*"node": *">=\([0-9][0-9.]*\)".*/\1/p' "$SCRIPT_DIR/runtime-profile/package.json")
+NODE_HAS=$("$NODE" -p process.versions.node)
+test -n "$NODE_MIN" || { echo "No minimum Node version in runtime-profile/package.json" >&2; exit 1; }
+test "$(printf '%s\n%s\n' "$NODE_MIN" "$NODE_HAS" | sort -t. -k1,1n -k2,2n -k3,3n | head -n 1)" = "$NODE_MIN" ||
+  { echo "Node $NODE_MIN+ required, found $NODE_HAS; pass a newer node's absolute path" >&2; exit 1; }
 NODE_DIR=$(dirname "$NODE")
 
 HOME_DIR=${DIABETES_NIGHTSCOUT_HOME:-$HOME/.diabetes-data/nightscout}
