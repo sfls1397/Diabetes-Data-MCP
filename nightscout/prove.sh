@@ -3,6 +3,8 @@ set -u
 HOME_DIR=${DIABETES_NIGHTSCOUT_HOME:-$HOME/.diabetes-data/nightscout}
 RT=$HOME_DIR/runtime
 BASE=${1:-http://127.0.0.1:8425}
+DB=${DIABETES_DB_PATH:-$HOME/.diabetes-data/diabetes.sqlite}
+MAX_AGE=30
 NODE=${NODE_BIN:-$(command -v node || true)}
 fail=0
 ok()  { echo "PASS  $*"; }
@@ -35,11 +37,24 @@ let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const j=JSON.parse(s
 console.log(`PASS  authenticated status.json: ${j.status} version ${j.version} bridge ${j.settings.enable.includes("bridge")?"ON":"OFF"}`)}
 catch(e){console.log("FAIL  authenticated status.json unreadable");process.exit(1)}})' || fail=1
 
+for page in /api-docs/ /api3-docs/; do
+  code=$(curl -sS -m 10 -o /dev/null -w '%{http_code}' "$BASE$page")
+  case "$code" in 200|30?) bad "$page is still served ($code): it ships its own copy of DOMPurify" ;; 000) bad "$page did not answer" ;; *) ok "$page is not served ($code)" ;; esac
+done
+
 newest=$(authget "$BASE/api/v1/entries.json?count=1")
 echo "$newest" | "$NODE" -e '
 let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const e=JSON.parse(s)[0];
-const age=Math.round((Date.now()-e.date)/60000);
-console.log(`INFO  newest SGV ${e.dateString} ${e.sgv} (${age} min ago)`)})'
+const age=Math.round((Date.now()-e.date)/60000),limit=Number(process.argv[1]),fresh=age<=limit;
+console.log(`${fresh?"PASS":"FAIL"}  newest Nightscout SGV ${e.dateString} ${e.sgv} (${age} min ago, limit ${limit})`);
+if(!fresh)process.exit(1)})' "$MAX_AGE" || fail=1
+
+"$NODE" --experimental-sqlite --no-warnings -e '
+const {DatabaseSync}=require("node:sqlite");const [file,limit]=process.argv.slice(1);
+try{const newest=new DatabaseSync(file,{readOnly:true}).prepare("SELECT MAX(date_ms) AS ms FROM sgv").get().ms;
+const age=Math.round((Date.now()-newest)/60000),fresh=newest!==null&&age<=Number(limit);
+console.log(`${fresh?"PASS":"FAIL"}  newest SQLite SGV ${newest===null?"none":`${age} min ago`} (limit ${limit})`);
+if(!fresh)process.exit(1)}catch(e){console.log("FAIL  SQLite archive: "+e.message);process.exit(1)}' "$DB" "$MAX_AGE" </dev/null || fail=1
 
 cd "$RT/nightscout" && "$NODE" --no-deprecation -e '
 const {MongoClient}=require("mongodb");(async()=>{

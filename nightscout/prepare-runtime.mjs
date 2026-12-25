@@ -23,6 +23,10 @@ const changes = {
     "const braces = require('braces');\nconst expand = braces.expand;",
     "const expand = require('../shared/expand-pattern');"
   ],
+  'lib/server/app.js': [
+    "  const swaggerUi = require('swagger-ui-express');\n  const swaggerUseSchema = schema => (...args) => swaggerUi.setup(schema)(...args);\n  const swaggerDocument = require('./swagger.json');\n  const swaggerDocumentApiV3 = require('../api3/swagger.json');\n\n  app.use('/api-docs', swaggerUi.serve, swaggerUseSchema(swaggerDocument));\n  app.use('/api3-docs', swaggerUi.serve, swaggerUseSchema(swaggerDocumentApiV3));\n\n  app.use('/swagger-ui-dist', (req, res) => {\n    res.redirect(307, '/api-docs');\n  });\n\n",
+    ''
+  ],
   'lib/server/loop.js': ["require('@parse/node-apn')", "require('./apn-token')"],
   'tests/loop-server.test.js': ["require('@parse/node-apn')", "require('../lib/server/apn-token')"],
   'tests/cache-objectid-compat.test.js': [

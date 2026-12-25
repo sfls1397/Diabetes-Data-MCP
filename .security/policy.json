@@ -8,7 +8,7 @@
       "expires": "2027-10-11",
       "reason": "Nightscout requires SHA-1(api-secret) on the API wire. This exact call implements that protocol, masks its digest in logs, or tests that behavior; it is not password storage. Keep TLS enabled and secrets outside git.",
       "tracking": "FINDINGS.md#code-findings",
-      "source_sha256": "59502820db6f6535b6a1390fe63e226c6eb0f714970601ce961a38580d121de7",
+      "source_sha256": "c794b942e65d5af72b228b6b07bf04154b023ffb3b686e0bb0bd448c97c8c4a5",
       "line": 85,
       "column": 35
     },
@@ -19,8 +19,8 @@
       "expires": "2027-10-11",
       "reason": "Nightscout requires SHA-1(api-secret) on the API wire. This exact call implements that protocol, masks its digest in logs, or tests that behavior; it is not password storage. Keep TLS enabled and secrets outside git.",
       "tracking": "FINDINGS.md#code-findings",
-      "source_sha256": "59502820db6f6535b6a1390fe63e226c6eb0f714970601ce961a38580d121de7",
-      "line": 225,
+      "source_sha256": "c794b942e65d5af72b228b6b07bf04154b023ffb3b686e0bb0bd448c97c8c4a5",
+      "line": 226,
       "column": 12
     },
     {

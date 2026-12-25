@@ -22,7 +22,7 @@
   <key>StartInterval</key>
   <integer>60</integer>
   <key>ProcessType</key>
-  <string>Standard</string>
+  <string>Interactive</string>
   <key>EnvironmentVariables</key>
   <dict>
     <key>PATH</key>

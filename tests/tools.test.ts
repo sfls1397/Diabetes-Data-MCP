@@ -190,6 +190,26 @@ describe("get_coverage", () => {
   });
 });
 
+describe("get_range_stats over a long window", () => {
+  it("reads the sgv value index alone, with the same numbers as without it", () => {
+    const own = createFixture();
+    const args = { date_from: "2025-10-01", date_to: "2025-11-30" };
+    const without = JSON.parse(callTool(own.db, "get_range_stats", args, own.path));
+    const write = openDatabaseForFixture(own.path);
+    write.exec("CREATE INDEX idx_sgv_value ON sgv(sgv)");
+    write.close();
+    const prepared = vi.spyOn(own.db, "prepare");
+    const r = JSON.parse(callTool(own.db, "get_range_stats", args, own.path));
+    const reads = prepared.mock.calls.map(([sql]) => sql).filter((sql) => /FROM sgv WHERE/.test(sql));
+    prepared.mockRestore();
+    expect(r).toEqual(without);
+    expect(r.sgv_count).toBe(864);
+    expect(reads).toHaveLength(1);
+    const plan = own.db.prepare(`EXPLAIN QUERY PLAN ${reads[0]}`).all(0, 1).map((row) => String(row.detail));
+    expect(plan.join("; ")).toContain("COVERING INDEX idx_sgv_value");
+  });
+});
+
 describe("query_raw", () => {
   it("runs a single read-only SELECT and caps at 1000 rows", () => {
     const r = call("query_raw", { sql: "SELECT a.date_ms FROM sgv a CROSS JOIN sgv b" });
