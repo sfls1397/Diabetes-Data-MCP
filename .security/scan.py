@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -56,12 +57,45 @@ def exceptions(policy, kind):
     return accepted
 
 
+def major_versions(spec):
+    found = set()
+    for part in spec.split('||'):
+        match = re.fullmatch(r'\s*[\^~]?\s*(\d+)(\.(\d+|x|\*))*(-[\w.]+)?\s*', part)
+        if not match:
+            return None
+        found.add(int(match.group(1)))
+    return found
+
+
+def installed_version(packages, holder, name):
+    while True:
+        item = packages.get((holder + '/' if holder else '') + 'node_modules/' + name)
+        if item is not None or not holder:
+            return (item or {}).get('version')
+        holder = holder.rpartition('/node_modules/')[0]
+
+
+def lock_peers(lock):
+    packages = lock.get('packages', {})
+    broken = 0
+    for holder, item in packages.items():
+        for name, spec in item.get('peerDependencies', {}).items():
+            allowed = major_versions(spec)
+            version = installed_version(packages, holder, name)
+            if allowed and version and int(version.split('.')[0]) not in allowed:
+                print('Lock tree: %s wants %s %s and gets %s (BLOCKED)' % (holder, name, spec, version))
+                broken += 1
+    if broken:
+        raise RuntimeError('A lock file gives a package a peer dependency of the wrong major version')
+
+
 def audit(root, policy, all_severities=False, dev=False):
     result = command(['npm', 'audit'] + ([] if dev else ['--omit=dev']) + ['--audit-level=' + ('low' if all_severities else 'high'), '--json'], root)
     data = json.loads(result.stdout)
     if data.get('error') or result.returncode not in (0, 1) or 'vulnerabilities' not in data:
         raise RuntimeError('npm audit could not complete; check registry connectivity')
     lock = json.loads((root / 'package-lock.json').read_text())
+    lock_peers(lock)
     accepted = exceptions(policy, 'audit')
     blocked = 0
     for name, item in data['vulnerabilities'].items():

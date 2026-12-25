@@ -146,6 +146,7 @@ CREATE TABLE IF NOT EXISTS weekly_stats (
   updated_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_sgv_date_string ON sgv(date_string);
+CREATE INDEX IF NOT EXISTS idx_sgv_value ON sgv(sgv);
 CREATE INDEX IF NOT EXISTS idx_tx_created ON treatments(created_at);
 CREATE INDEX IF NOT EXISTS idx_tx_type ON treatments(event_type);
 """

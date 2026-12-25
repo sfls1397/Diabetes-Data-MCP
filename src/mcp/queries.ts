@@ -196,6 +196,11 @@ function sgvRows(db: DatabaseSync, startMs: number, endMs: number, withRaw = fal
     .all(startMs, endMs) as Row[];
 }
 
+function sgvValueRows(db: DatabaseSync, startMs: number, endMs: number, days: number): Row[] {
+  const time = days <= ROWID_SEEK_MAX_DAYS ? "date_ms" : "+date_ms";
+  return db.prepare(`SELECT date_ms, sgv FROM sgv WHERE ${time} >= ? AND ${time} < ?`).all(startMs, endMs) as Row[];
+}
+
 function treatmentRows(db: DatabaseSync, startMs: number, endMs: number, withRaw = false): (Row & { _ms: number })[] {
   const effective = tableColumns(db, "treatments").has("insulin_effective") ? ", insulin_effective" : "";
   const rows = db
@@ -502,7 +507,8 @@ export function runGetRangeStats(db: DatabaseSync, args: Record<string, unknown>
   const { startMs, endMs } = dayRangeMs(from, to);
   const values: number[] = [];
   const slots = new Set<number>();
-  for (const r of sgvRows(db, startMs, endMs)) {
+  const days = eachDay(from, to);
+  for (const r of sgvValueRows(db, startMs, endMs, days.length)) {
     const ms = Number(r.date_ms);
     if (!slice.matches(ms)) continue;
     const v = num(r.sgv);
@@ -510,7 +516,6 @@ export function runGetRangeStats(db: DatabaseSync, args: Record<string, unknown>
     values.push(v);
     slots.add(Math.floor(ms / CGM_SLOT_MS));
   }
-  const days = eachDay(from, to);
   const matchedDays = slice.weekdays
     ? days.filter((d) => slice.weekdays!.has(new Date(`${d}T12:00:00Z`).getUTCDay())).length
     : days.length;

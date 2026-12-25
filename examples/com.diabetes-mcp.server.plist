@@ -25,7 +25,7 @@
   <key>ThrottleInterval</key>
   <integer>30</integer>
   <key>ProcessType</key>
-  <string>Standard</string>
+  <string>Interactive</string>
   <key>WorkingDirectory</key>
   <string>REPLACE_HOME</string>
   <key>EnvironmentVariables</key>

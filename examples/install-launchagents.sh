@@ -18,6 +18,12 @@ install_one() {
   plist="$HOME/Library/LaunchAgents/$label.plist"
   sed -e "s#REPLACE_NODE#$NODE#g" -e "s#REPLACE_REPO#$REPO#g" -e "s#REPLACE_HOME#$HOME#g" "$DIR/$label.plist" > "$plist.tmp"
   plutil -lint "$plist.tmp" >/dev/null
+  if [ -f "$plist" ] && plutil -extract ProgramArguments json -o - "$plist" 2>/dev/null | grep -q '"--"'; then
+    tier=$(plutil -extract ProcessType raw -o - "$plist.tmp")
+    cp "$plist" "$plist.tmp"
+    [ "$(plutil -extract ProcessType raw -o - "$plist" 2>/dev/null)" = "$tier" ] || plutil -replace ProcessType -string "$tier" "$plist.tmp"
+    echo "Kept the wrapped program of $label; only ProcessType follows the example"
+  fi
   if [ -f "$plist" ] && cmp -s "$plist.tmp" "$plist" && launchctl print "gui/$(id -u)/$label" >/dev/null 2>&1; then
     rm -f "$plist.tmp"
     if [ "$(plutil -extract KeepAlive raw -o - "$plist" 2>/dev/null)" = true ] || [ "$(plutil -extract RunAtLoad raw -o - "$plist" 2>/dev/null)" = true ]; then

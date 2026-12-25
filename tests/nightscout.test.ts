@@ -41,10 +41,10 @@ it("the Nightscout runtime installer refuses a Node older than its dependencies 
   }
 });
 
-it("the MCP server, the SQLite sync, Nightscout and its MongoDB are not installed as Background jobs, which macOS throttles until tool calls time out and the archive goes stale on a busy Mac", () => {
-  for (const label of ["com.diabetes-mcp.server", "com.diabetes-sqlite.sync", "com.diabetes-nightscout.server", "com.diabetes-nightscout.mongod"]) {
+it("installs the two synchronous SQLite jobs as Interactive and Nightscout and its MongoDB as Standard, because macOS slows the disk reads of a lower tier until tool calls time out and the archive goes stale on a busy Mac", () => {
+  for (const [label, tier] of [["com.diabetes-mcp.server", "Interactive"], ["com.diabetes-sqlite.sync", "Interactive"], ["com.diabetes-nightscout.server", "Standard"], ["com.diabetes-nightscout.mongod", "Standard"]]) {
     const plist = fs.readFileSync(path.join(ROOT, `examples/${label}.plist`), "utf8");
-    expect(plist, label).toMatch(/<key>ProcessType<\/key>\s*<string>Standard<\/string>/);
+    expect(plist, label).toMatch(new RegExp(`<key>ProcessType</key>\\s*<string>${tier}</string>`));
   }
 });
 
@@ -115,6 +115,27 @@ describe("install-launchagents.sh", () => {
     expect(fs.readdirSync(path.dirname(plist)).filter((f) => f.endsWith(".tmp"))).toEqual([]);
     fs.rmSync(e.home, { recursive: true, force: true });
   });
+
+  it.skipIf(!HAS_PLUTIL)("keeps a plist whose program runs behind a wrapper and takes only ProcessType from the example, so a reinstall never strips the wrapper that supplies the credentials", async () => {
+    const e = fakeMini();
+    const plist = path.join(e.home, "Library/LaunchAgents/com.diabetes-nightscout.server.plist");
+    await install(e, process.execPath, "nightscout");
+    const wrapped = fs
+      .readFileSync(plist, "utf8")
+      .replace("<array>", "<array>\n    <string>/usr/local/bin/wrapper</string>\n    <string>--</string>")
+      .replace("<string>Standard</string>", "<string>Background</string>");
+    fs.writeFileSync(plist, wrapped);
+
+    await install(e, process.execPath, "nightscout");
+    const kept = fs.readFileSync(plist, "utf8");
+    expect(kept).toMatch(/<string>\/usr\/local\/bin\/wrapper<\/string>\s*<string>--<\/string>\s*<string>\/bin\/sh<\/string>/);
+    expect(kept).toMatch(/<key>ProcessType<\/key>\s*<string>Standard<\/string>/);
+
+    const again = await install(e, process.execPath, "nightscout");
+    expect(fs.readFileSync(plist, "utf8")).toBe(kept);
+    expect(again.some((l) => /^(bootout|bootstrap)/.test(l))).toBe(false);
+    fs.rmSync(e.home, { recursive: true, force: true });
+  }, 30_000);
 
   it.skipIf(!HAS_PLUTIL)("does not fire a scheduled-only job early on an unchanged reinstall", async () => {
     const e = fakeMini();

@@ -15,7 +15,7 @@ No production dependency advisories at rollout.
 
 - `sync/sync_from_nightscout.py:85`, `python-weak-password-hash`: Nightscout requires SHA-1(api-secret) on the API wire. This exact call implements that protocol, masks its digest in logs, or tests that behavior; it is not password storage. Keep TLS enabled and secrets outside git. Exact call fingerprint reviewed through 2027-10-11; unrelated hash calls still block.
 
-- `sync/sync_from_nightscout.py:225`, `python-weak-password-hash`: Nightscout requires SHA-1(api-secret) on the API wire. This exact call implements that protocol, masks its digest in logs, or tests that behavior; it is not password storage. Keep TLS enabled and secrets outside git. Exact call fingerprint reviewed through 2027-10-11; unrelated hash calls still block.
+- `sync/sync_from_nightscout.py:226`, `python-weak-password-hash`: Nightscout requires SHA-1(api-secret) on the API wire. This exact call implements that protocol, masks its digest in logs, or tests that behavior; it is not password storage. Keep TLS enabled and secrets outside git. Exact call fingerprint reviewed through 2027-10-11; unrelated hash calls still block.
 
 - `tconnectsync/enrich_combos.py:35`, `python-weak-password-hash`: Nightscout requires SHA-1(api-secret) on the API wire. This exact call implements that protocol, masks its digest in logs, or tests that behavior; it is not password storage. Keep TLS enabled and secrets outside git. Exact call fingerprint reviewed through 2027-10-11; unrelated hash calls still block.
 
@@ -49,6 +49,8 @@ December 9 review (Main Scan Watch, mongodb critical): GHSA-qmhq-mh7j-xr7c (SRV 
 December 17 review (Main Scan Watch, semver moderate): GHSA-rfgr-cjwv-66j6 (ReDoS in range parsing, affects semver 6.0.0 up to 6.3.2 and 7.0.0 up to 7.8.6) reached the Nightscout runtime profile. Remediated instead of excepted: the profile's lock moves semver 6.3.1 to 6.3.2 and every nested 7.8.0 copy to 7.8.6, inside the existing ranges, so `package.json` is unchanged. No exception was added. Lock regenerated with npm 10.9.4.
 
 December 23 review (Main Scan Watch, axios moderate): GHSA-26pv-57r2-4g6r (slash-only `baseURL` bypass, affects axios below 0.36.0 and 1.0.0 up to 1.22.0) reached the Nightscout runtime profile's 0.x copy, used by `minimed-connect-to-nightscout`. Remediated instead of excepted: the four 0.34.0 pins move to 0.36.0, and the lock drops `proxy-from-env`, which 0.36.0 no longer depends on. `nightscout-connect` already holds 1.23.0. No exception was added. Only the lock's `axios` entries were edited, because a full npm regeneration also re-hoists unrelated packages.
+
+December 24 review (sgv value index, 1.2.17): the writer gained one schema line that creates `idx_sgv_value`. Both Nightscout SHA-1 protocol calls are byte-identical (same finding-block hashes, reason and expiry); only the file source hash and the second call's line (225 to 226) changed. No exception was added. The same change drops the four `ajv` overrides from the Nightscout runtime profile, which left `ajv-keywords` 3 holding ajv 8, and regenerates that lock with npm 10.9.4 (ajv 6.15.1 and 8.20.0); the audit now also fails on a lock that gives a package a peer dependency outside its range. `swagger-ui-dist` stays installed and is no longer served.
 
 ## Separately installed Nightscout runtime
 
