@@ -279,7 +279,7 @@ sh "$PKG/nightscout/prove.sh"
 
 One time per machine (state lives in `~/.diabetes-data/` and survives package upgrades): `sh "$PKG/nightscout/install-runtime.sh" "$NODE"` and `sh "$PKG/tconnectsync/install.sh"`.
 
-**Upgrading:** run the `npm install -g --prefix` line with the new `@X.Y.Z`, rerun the three installer lines above (paths do not change, so an unchanged plist is left as it is and its job is restarted in place with `launchctl kickstart -k`), and run `prove.sh`.
+**Upgrading:** run the `npm install -g --prefix` line with the new `@X.Y.Z`, then `sh "$PKG/nightscout/install-runtime.sh" "$NODE"` (it builds a new Nightscout runtime only when the release changes the profile), rerun the three installer lines above (paths do not change, so an unchanged plist is left as it is and its job is restarted in place with `launchctl kickstart -k`), and run `prove.sh`.
 
 **Wrapped plists:** if a live plist runs its program behind a wrapper (`wrapper ... -- program`, such as `infisical-run`), the installer does not replace it with the example. It keeps the whole plist, takes only `ProcessType` from the example, and restarts or reloads the job. When a release changes anything else in an example plist, make that edit in the wrapped plist by hand.
 

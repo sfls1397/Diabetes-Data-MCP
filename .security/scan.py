@@ -86,7 +86,7 @@ def lock_peers(lock):
                 print('Lock tree: %s wants %s %s and gets %s (BLOCKED)' % (holder, name, spec, version))
                 broken += 1
     if broken:
-        raise RuntimeError('A lock file gives a package a peer dependency outside its range')
+        raise RuntimeError('A lock file gives a package a peer dependency of the wrong major version')
 
 
 def audit(root, policy, all_severities=False, dev=False):

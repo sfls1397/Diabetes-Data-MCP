@@ -12,7 +12,7 @@ APNs uses apns2 token authentication instead of node-forge-backed certificate
 parsing; Nightscout's Loop sender already uses token authentication only.
 Payloads and production/sandbox routing are preserved. Regression tests run
 without sending any actual notification or remote therapy command.
-The Swagger UI pages `/api-docs` and `/api3-docs` are not served: `swagger-ui-dist` ships its own copy of DOMPurify, which dependency audits cannot see and which had a high advisory even in the newest release. `/swagger.json` and `/swagger.yaml` stay. `prove.sh` fails if either page is served.
+The Swagger UI pages `/api-docs` and `/api3-docs` are not served: `swagger-ui-dist` ships its own copy of DOMPurify, which dependency audits cannot see and which had a high advisory even in the newest release. `/swagger.json` and `/swagger.yaml` stay. Upstream's static `/api-docs.html` still loads as an empty page: every script it asks for is a 404. `prove.sh` fails if `/api-docs` or `/api3-docs` is served.
 Axios 0.36.0 preserves the legacy cookie-jar interface; nightscout-connect uses
 Axios 1.23.0. Existing BRIDGE credentials are migrated by upstream v15.0.8 to
 nightscout-connect's Dexcom Share reader. Only one live instance polls Share.
@@ -40,7 +40,8 @@ the affected entries in `runtime-profile/package-lock.json`: a whole-lock
 `npm update --package-lock-only` moves unrelated packages. A plain
 `npm install --package-lock-only` leaves the committed lock unchanged. Then run
 `python3 .security/scan.py all`, which also fails on a lock that gives a package
-a peer dependency outside its range.
+a peer dependency of the wrong major version (it does not compare minor or patch
+versions, or `>=` ranges).
 
 To change upstream, update the commit, source hashes, dependency profile and
 tests together. Never bypass a source mismatch or audit failure, and never

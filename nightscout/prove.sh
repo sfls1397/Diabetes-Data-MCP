@@ -45,6 +45,7 @@ done
 newest=$(authget "$BASE/api/v1/entries.json?count=1")
 echo "$newest" | "$NODE" -e '
 let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const e=JSON.parse(s)[0];
+if(!e){console.log("FAIL  Nightscout returned no SGV entries");process.exit(1)}
 const age=Math.round((Date.now()-e.date)/60000),limit=Number(process.argv[1]),fresh=age<=limit;
 console.log(`${fresh?"PASS":"FAIL"}  newest Nightscout SGV ${e.dateString} ${e.sgv} (${age} min ago, limit ${limit})`);
 if(!fresh)process.exit(1)})' "$MAX_AGE" || fail=1
