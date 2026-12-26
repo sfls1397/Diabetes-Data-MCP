@@ -245,7 +245,7 @@ sh "$PKG/examples/install-launchagents.sh" "$(command -v node)" bundled &&
 sh "$PKG/nightscout/prove.sh"                                                # read-only: bind, 401/200, no Swagger pages, fresh SGV in Mongo and SQLite, counts
 ```
 
-The `bundled` mode starts MongoDB and Nightscout first. It waits for HTTP 200 or 401 from Nightscout's status endpoint before loading or restarting the MCP server and the minute sync. If Nightscout does not become ready, the command exits with an error. For a custom Nightscout address, pass its base URL without credentials after `bundled`. The default is `http://127.0.0.1:8425`.
+The `bundled` mode holds the sync's lock while it starts MongoDB and Nightscout, so a minute run in that time skips instead of failing. It waits for HTTP 200 or 401 from Nightscout's status endpoint before loading or restarting the MCP server and the minute sync. If Nightscout does not become ready, the command exits with an error. For a custom Nightscout address, pass its base URL without credentials after `bundled`. The default is `http://127.0.0.1:8425`.
 
 Optional non-secret overrides: `~/.diabetes-data/nightscout/config.env` (see `nightscout/config.env.example`). Upgrading Nightscout requires updating the exact commit, source hashes and dependency profile together, then passing the upstream runtime test (`scripts/nightscout-local-test.sh` in the local gate). The installer audits a new profile-hashed runtime before switching it; the old runtime stays under `runtime/` for rollback. See [runtime profile](nightscout/RUNTIME.md).
 

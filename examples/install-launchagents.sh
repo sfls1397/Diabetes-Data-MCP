@@ -67,12 +67,21 @@ wait_for_nightscout() {
   return 1
 }
 
+sync_env() { plutil -extract "EnvironmentVariables.$1" raw -o - "$HOME/Library/LaunchAgents/com.diabetes-sqlite.sync.plist" 2>/dev/null; }
+
 case "$WHICH" in
   nightscout|bundled)
+    if [ "$WHICH" = bundled ]; then
+      db=$(sync_env DIABETES_DB_PATH) || db="$HOME/.diabetes-data/diabetes.sqlite"
+      lock=$(sync_env DIABETES_SYNC_LOCK) || lock=${db%/*}/sync.lock
+      exec 9>>"$lock"
+      /usr/bin/lockf -t 300 9 || { echo "A running sync still holds $lock; bundled install stopped before restarting Nightscout" >&2; exit 1; }
+    fi
     install_one com.diabetes-nightscout.mongod
     install_one com.diabetes-nightscout.server
     if [ "$WHICH" = bundled ]; then
       wait_for_nightscout "${3:-http://127.0.0.1:8425}"
+      exec 9>&-
     fi
     ;;
 esac

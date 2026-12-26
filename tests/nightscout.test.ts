@@ -107,6 +107,7 @@ describe("install-launchagents.sh", () => {
         "#!/bin/sh",
         'for arg do url=$arg; done',
         'test "$url" = "http://127.0.0.1:8425/api/v1/status.json" || exit 2',
+        '/usr/bin/lockf -s -k -t 0 "$HOME/.diabetes-data/sync.lock" true && echo "sync tick unblocked" >> "$LC_LOG"',
         'if [ -n "${LC_NIGHTSCOUT_DOWN:-}" ] || [ ! -f "$LC_STATE/http-ready" ]; then',
         '  touch "$LC_STATE/http-ready"',
         '  echo "Nightscout HTTP 503" >> "$LC_LOG"',
@@ -128,6 +129,7 @@ describe("install-launchagents.sh", () => {
         expect(log.indexOf("Nightscout HTTP 503")).toBeGreaterThan(nightscout);
         expect(log.indexOf("Nightscout HTTP 401")).toBeGreaterThan(log.indexOf("Nightscout HTTP 503"));
         expect(sync).toBeGreaterThan(log.indexOf("Nightscout HTTP 401"));
+        expect(log).not.toContain("sync tick unblocked");
         fs.unlinkSync(ready);
       }
 
