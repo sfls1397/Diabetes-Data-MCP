@@ -74,6 +74,7 @@ case "$WHICH" in
     if [ "$WHICH" = bundled ]; then
       db=$(sync_env DIABETES_DB_PATH) || db="$HOME/.diabetes-data/diabetes.sqlite"
       lock=$(sync_env DIABETES_SYNC_LOCK) || lock=${db%/*}/sync.lock
+      mkdir -p "$(dirname "$lock")"
       exec 9>>"$lock"
       /usr/bin/lockf -t 300 9 || { echo "A running sync still holds $lock; bundled install stopped before restarting Nightscout" >&2; exit 1; }
     fi
