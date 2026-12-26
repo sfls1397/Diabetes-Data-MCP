@@ -240,11 +240,12 @@ For a gap the hourly catch-up cannot reach (older than 28 days, or a hole betwee
 ### Install / update
 
 ```bash
-sh "$PKG/nightscout/install-runtime.sh" "$(command -v node)"                 # Mongo + tools (sha256-pinned), Nightscout tag + npm ci
-sh "$PKG/examples/install-launchagents.sh" "$(command -v node)" nightscout   # mongod + server agents
-sh "$PKG/examples/install-launchagents.sh" "$(command -v node)" all          # the sync that prove.sh checks
+sh "$PKG/nightscout/install-runtime.sh" "$(command -v node)" &&                # Mongo + tools (sha256-pinned), Nightscout tag + npm ci
+sh "$PKG/examples/install-launchagents.sh" "$(command -v node)" bundled &&
 sh "$PKG/nightscout/prove.sh"                                                # read-only: bind, 401/200, no Swagger pages, fresh SGV in Mongo and SQLite, counts
 ```
+
+The `bundled` mode holds the sync's lock while it starts MongoDB and Nightscout, so a minute run in that time skips instead of failing. It waits for HTTP 200 or 401 from Nightscout's status endpoint before loading or restarting the MCP server and the minute sync. If Nightscout does not become ready, the command exits with an error. For a custom Nightscout address, pass its base URL without credentials after `bundled`. The default is `http://127.0.0.1:8425`.
 
 Optional non-secret overrides: `~/.diabetes-data/nightscout/config.env` (see `nightscout/config.env.example`). Upgrading Nightscout requires updating the exact commit, source hashes and dependency profile together, then passing the upstream runtime test (`scripts/nightscout-local-test.sh` in the local gate). The installer audits a new profile-hashed runtime before switching it; the old runtime stays under `runtime/` for rollback. See [runtime profile](nightscout/RUNTIME.md).
 
@@ -271,15 +272,14 @@ NODE="$(command -v node)"                         # the node the LaunchAgents wi
 PREFIX="$(dirname "$(dirname "$NODE")")"
 "$PREFIX/bin/npm" install -g --prefer-online --prefix "$PREFIX" diabetes-data-mcp@<version>
 PKG="$PREFIX/lib/node_modules/diabetes-data-mcp"
-sh "$PKG/examples/install-launchagents.sh" "$NODE" all            # com.diabetes-mcp.server + com.diabetes-sqlite.sync
-sh "$PKG/examples/install-launchagents.sh" "$NODE" nightscout     # com.diabetes-nightscout.mongod + .server
-sh "$PKG/examples/install-launchagents.sh" "$NODE" tconnectsync   # com.diabetes-tconnectsync.sync
+sh "$PKG/examples/install-launchagents.sh" "$NODE" bundled &&
+sh "$PKG/examples/install-launchagents.sh" "$NODE" tconnectsync &&
 sh "$PKG/nightscout/prove.sh"
 ```
 
 One time per machine (state lives in `~/.diabetes-data/` and survives package upgrades): `sh "$PKG/nightscout/install-runtime.sh" "$NODE"` and `sh "$PKG/tconnectsync/install.sh"`.
 
-**Upgrading:** run the `npm install -g --prefix` line with the new `@X.Y.Z`, then `sh "$PKG/nightscout/install-runtime.sh" "$NODE"` (it builds a new Nightscout runtime only when the release changes the profile), rerun the three installer lines above (paths do not change, so an unchanged plist is left as it is and its job is restarted in place with `launchctl kickstart -k`), and run `prove.sh`.
+**Upgrading:** run the `npm install -g --prefix` line with the new `@X.Y.Z`, then `sh "$PKG/nightscout/install-runtime.sh" "$NODE"` (it builds a new Nightscout runtime only when the release changes the profile). Rerun the `bundled` and `tconnectsync` commands and `prove.sh` as shown above. The installer keeps an unchanged loaded plist and restarts its job in place when it uses `KeepAlive` or `RunAtLoad`.
 
 **Wrapped plists:** if a live plist runs its program behind a wrapper (`wrapper ... -- program`, such as `infisical-run`), the installer does not replace it with the example. It keeps the whole plist, takes only `ProcessType` from the example, and restarts or reloads the job. When a release changes anything else in an example plist, make that edit in the wrapped plist by hand.
 
