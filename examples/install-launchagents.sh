@@ -7,9 +7,13 @@ WHICH=${2:-all}
 test -x "$NODE" || { echo "Node 22.5+ binary not found; pass its absolute path" >&2; exit 1; }
 case "$WHICH" in
   tconnectsync) test -x "$HOME/.diabetes-data/tconnectsync/venv/bin/tconnectsync" || { echo "Run tconnectsync/install.sh first" >&2; exit 1; } ;;
-  nightscout) test -x "$HOME/.diabetes-data/nightscout/runtime/mongodb/bin/mongod" || { echo "Run nightscout/install-runtime.sh first" >&2; exit 1; }
+  nightscout) ;;
+  server|sync|all|bundled) test -f "$REPO/dist/cli.js" || { echo "Build first: npm install && npm run build" >&2; exit 1; } ;;
+  *) echo "second argument must be server, sync, nightscout, tconnectsync, all, or bundled" >&2; exit 64 ;;
+esac
+case "$WHICH" in
+  nightscout|bundled) test -x "$HOME/.diabetes-data/nightscout/runtime/mongodb/bin/mongod" || { echo "Run nightscout/install-runtime.sh first" >&2; exit 1; }
     mkdir -p "$HOME/.diabetes-data/nightscout/mongo" ;;
-  *) test -f "$REPO/dist/cli.js" || { echo "Build first: npm install && npm run build" >&2; exit 1; } ;;
 esac
 mkdir -p "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
 
@@ -47,11 +51,34 @@ install_one() {
   echo "Loaded $label"
 }
 
+wait_for_nightscout() {
+  attempts=0
+  while [ "$attempts" -lt 60 ]; do
+    if status=$(curl -q --noproxy '*' --proto '=http,https' --disallow-username-in-url \
+      --silent --max-time 2 --output /dev/null --write-out '%{http_code}' -- "${1%/}/api/v1/status.json"); then
+      case "$status" in
+        200|401) return 0 ;;
+      esac
+    fi
+    attempts=$((attempts + 1))
+    sleep 1
+  done
+  echo "Nightscout did not answer with HTTP 200 or 401; bundled install stopped before starting the SQLite sync" >&2
+  return 1
+}
+
+case "$WHICH" in
+  nightscout|bundled)
+    install_one com.diabetes-nightscout.mongod
+    install_one com.diabetes-nightscout.server
+    if [ "$WHICH" = bundled ]; then
+      wait_for_nightscout "${3:-http://127.0.0.1:8425}"
+    fi
+    ;;
+esac
 case "$WHICH" in
   server) install_one com.diabetes-mcp.server ;;
   sync) install_one com.diabetes-sqlite.sync ;;
-  nightscout) install_one com.diabetes-nightscout.mongod; install_one com.diabetes-nightscout.server ;;
   tconnectsync) install_one com.diabetes-tconnectsync.sync ;;
-  all) install_one com.diabetes-mcp.server; install_one com.diabetes-sqlite.sync ;;
-  *) echo "second argument must be server, sync, nightscout, tconnectsync, or all" >&2; exit 64 ;;
+  all|bundled) install_one com.diabetes-mcp.server; install_one com.diabetes-sqlite.sync ;;
 esac

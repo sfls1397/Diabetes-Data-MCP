@@ -51,15 +51,19 @@ it("installs the two synchronous SQLite jobs as Interactive and Nightscout and i
 const HAS_PLUTIL = fs.existsSync("/usr/bin/plutil");
 
 describe("install-launchagents.sh", () => {
-  type Env = { home: string; bin: string; log: string; state: string };
+  type Env = { home: string; bin: string; log: string; state: string; examples: string };
 
   function fakeMini(): Env {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), "dn-la-"));
     const bin = path.join(home, "stub-bin");
     const state = path.join(home, "launchd-state");
     const log = path.join(home, "launchctl.log");
+    const examples = path.join(home, "examples");
     fs.mkdirSync(bin);
     fs.mkdirSync(state);
+    fs.cpSync(path.join(ROOT, "examples"), examples, { recursive: true });
+    fs.mkdirSync(path.join(home, "dist"));
+    fs.writeFileSync(path.join(home, "dist/cli.js"), "");
     fs.mkdirSync(path.join(home, ".diabetes-data/nightscout/runtime/mongodb/bin"), { recursive: true });
     fs.writeFileSync(path.join(home, ".diabetes-data/nightscout/runtime/mongodb/bin/mongod"), "#!/bin/sh\n", { mode: 0o755 });
     fs.writeFileSync(
@@ -82,16 +86,59 @@ describe("install-launchagents.sh", () => {
       ].join("\n"),
       { mode: 0o755 }
     );
-    return { home, bin, log, state };
+    return { home, bin, log, state, examples };
   }
 
   async function install(e: Env, node: string, which: string, extra: Record<string, string> = {}) {
     fs.writeFileSync(e.log, "");
-    await run("/bin/sh", [path.join(ROOT, "examples/install-launchagents.sh"), node, which], {
+    await run("/bin/sh", [path.join(e.examples, "install-launchagents.sh"), node, which], {
       env: { PATH: `${e.bin}:/usr/bin:/bin`, HOME: e.home, LC_LOG: e.log, LC_STATE: e.state, ...extra }
     });
     return fs.readFileSync(e.log, "utf8").trim().split("\n").filter(Boolean);
   }
+
+  it.skipIf(!HAS_PLUTIL)("waits for Nightscout before triggering the minute sync on bundled install and upgrade", async () => {
+    const e = fakeMini();
+    const ready = path.join(e.state, "http-ready");
+    const label = "com.diabetes-sqlite.sync";
+    try {
+      fs.writeFileSync(path.join(e.bin, "sleep"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+      fs.writeFileSync(path.join(e.bin, "curl"), [
+        "#!/bin/sh",
+        'for arg do url=$arg; done',
+        'test "$url" = "http://127.0.0.1:8425/api/v1/status.json" || exit 2',
+        'if [ -n "${LC_NIGHTSCOUT_DOWN:-}" ] || [ ! -f "$LC_STATE/http-ready" ]; then',
+        '  touch "$LC_STATE/http-ready"',
+        '  echo "Nightscout HTTP 503" >> "$LC_LOG"',
+        '  printf 503',
+        'else',
+        '  echo "Nightscout HTTP 401" >> "$LC_LOG"',
+        '  printf 401',
+        'fi',
+        ""
+      ].join("\n"), { mode: 0o755 });
+
+      for (const operation of ["bootstrap", "kickstart"]) {
+        const log = await install(e, process.execPath, "bundled");
+        const nightscout = log.findIndex((l) => l.startsWith(operation) && l.includes("com.diabetes-nightscout.server"));
+        const mongo = log.findIndex((l) => l.startsWith(operation) && l.includes("com.diabetes-nightscout.mongod"));
+        const sync = log.findIndex((l) => l.startsWith(operation) && l.includes(label));
+        expect(mongo).toBeGreaterThanOrEqual(0);
+        expect(nightscout).toBeGreaterThan(mongo);
+        expect(log.indexOf("Nightscout HTTP 503")).toBeGreaterThan(nightscout);
+        expect(log.indexOf("Nightscout HTTP 401")).toBeGreaterThan(log.indexOf("Nightscout HTTP 503"));
+        expect(sync).toBeGreaterThan(log.indexOf("Nightscout HTTP 401"));
+        fs.unlinkSync(ready);
+      }
+
+      await expect(install(e, process.execPath, "bundled", { LC_NIGHTSCOUT_DOWN: "1" })).rejects.toMatchObject({ code: 1 });
+      const failed = fs.readFileSync(e.log, "utf8");
+      expect(failed).toContain("Nightscout HTTP 503");
+      expect(failed).not.toContain(label);
+    } finally {
+      fs.rmSync(e.home, { recursive: true, force: true });
+    }
+  });
 
   it.skipIf(!HAS_PLUTIL)("leaves an unchanged plist byte-identical and untouched on reinstall, restarting in place with no bootout or bootstrap, because every bootstrap makes launchd rescan every agent with Background Task Management", async () => {
     const e = fakeMini();
