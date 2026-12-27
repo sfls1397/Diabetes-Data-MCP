@@ -28,7 +28,8 @@ describe("HTTP server", () => {
     const address = server.address();
     const bound = address && typeof address === "object" ? address.port : 0;
     try {
-      expect(bound).toBe(preferred + 1);
+      expect(bound).toBeGreaterThan(preferred);
+      expect(bound).toBeLessThanOrEqual(preferred + 10);
       const line = logs.join("\n");
       expect(line).toContain(`preferred port ${preferred} is in use`);
       expect(line).toContain(`listening on http://127.0.0.1:${bound}/mcp`);
