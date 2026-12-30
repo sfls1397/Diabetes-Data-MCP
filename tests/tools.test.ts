@@ -25,6 +25,38 @@ describe("sync_status", () => {
     expect(r.weekly_stats).toEqual({ first_week_ending: "2025-10-25", last_week_ending: "2025-11-01" });
   });
 
+  it("marks old glucose stale even when the SQLite writer just synced, including glucose queries", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2025-11-04T11:16:00Z"));
+    try {
+      const status = call("sync_status");
+      expect(status).toMatchObject({ stale: true, sync_stale: false, glucose: { stale: true, latest_age_minutes: 321 } });
+      expect(status.warnings).toContain(status.glucose.warning);
+      for (const [name, args] of [
+        ["list_sgv", { date_from: "2025-11-04" }],
+        ["get_daily_stats", {}],
+        ["get_weekly_stats", {}],
+        ["get_range_stats", { date_from: "2025-11-04" }],
+        ["get_coverage", { date_from: "2025-11-04" }],
+        ["query_raw", { sql: "SELECT MAX(date_ms) FROM sgv" }]
+      ] as const) {
+        expect(call(name, args).glucose).toEqual(status.glucose);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("clears glucose staleness on a fresh reading and leaves the writer clock independent", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2025-11-04T06:05:00Z"));
+    try {
+      expect(call("sync_status").glucose).toMatchObject({ stale: false, latest_age_minutes: 10, warning: null });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("uses the sgv and treatments counts the sync stored instead of scanning the tables", () => {
     const own = createFixture();
     const write = openDatabaseForFixture(own.path);
