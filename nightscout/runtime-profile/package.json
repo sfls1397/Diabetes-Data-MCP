@@ -190,7 +190,7 @@
     "picomatch": "2.3.2",
     "socket.io-parser": "4.2.7",
     "filelist": {
-      "minimatch": "11.0.11"
+      "minimatch": "11.0.25"
     },
     "mocha": {
       "diff": "8.0.3",
