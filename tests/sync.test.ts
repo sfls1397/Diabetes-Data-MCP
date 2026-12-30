@@ -1,5 +1,4 @@
 import { execFile } from "node:child_process";
-import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -13,7 +12,7 @@ import { FIXTURE_TREATMENTS, fixtureSgv } from "./fixture.js";
 const run = promisify(execFile);
 const SYNC = path.resolve(__dirname, "../sync/diabetes-sqlite-sync");
 const SECRET = "test-api-secret-not-real";
-const SECRET_SHA1 = crypto.createHash("sha1").update(SECRET).digest("hex");
+const EXPECTED_FIXTURE_HEADER = "6125ed3069d9d6bec58fabd6e8aaf365090f2591";
 
 const entries = [
   ...fixtureSgv().map((p) => ({
@@ -50,7 +49,7 @@ const requests: string[] = [];
 beforeAll(async () => {
   server = http.createServer((req, res) => {
     requests.push(req.url || "");
-    if (req.headers["api-secret"] !== SECRET_SHA1) {
+    if (req.headers["api-secret"] !== EXPECTED_FIXTURE_HEADER) {
       res.writeHead(401, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ status: 401, message: "Unauthorized" }));
       return;
@@ -146,7 +145,7 @@ describe("sync (fake Nightscout -> SQLite -> MCP)", () => {
         last_sync_mode: "sync",
         last_sync_writer: "com.diabetes-sqlite.sync (Mac mini)"
       });
-      expect(status.stale).toBe(false);
+      expect(status).toMatchObject({ sync_stale: false, stale: true, glucose: { stale: true } });
 
       const daily = call("get_daily_stats", { date_from: "2025-11-01", date_to: "2025-11-03" }).rows;
       expect(daily.map((d: any) => [d.day, d.sgv_count])).toEqual([

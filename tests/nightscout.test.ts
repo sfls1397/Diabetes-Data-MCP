@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -8,6 +9,27 @@ import { describe, expect, it } from "vitest";
 const run = promisify(execFile);
 const ROOT = path.resolve(__dirname, "..");
 const WRAPPER = path.join(ROOT, "nightscout/diabetes-nightscout-server");
+
+it("keeps extended outages from accumulating a sign-in delay and caps repeated refusals", async () => {
+  const attach = createRequire(import.meta.url)("../nightscout/compat/dexcom-deadline.cjs");
+  type Response = { config: { url: string } };
+  const hooks: { accept?: (response: Response) => unknown; reject?: (error: unknown) => Promise<never> } = {};
+  const client = { interceptors: {
+    request: { use: () => undefined },
+    response: { use: (accept: typeof hooks.accept, reject: typeof hooks.reject) => Object.assign(hooks, { accept, reject }) }
+  } };
+  const retry = attach(client)((attempt: number) => 256 * (2 ** Math.min(attempt, 20) - 1));
+  expect(retry(21)).toBe(150_000);
+  const refusal = { config: { url: "/Services/General/AuthenticatePublisherAccount" }, response: { status: 500 } };
+  await expect(hooks.reject?.(refusal)).rejects.toBe(refusal);
+  expect(retry(21)).toBe(256);
+  for (let attempt = 1; attempt < 20; attempt++) {
+    await expect(hooks.reject?.(refusal)).rejects.toBe(refusal);
+  }
+  expect(retry(21)).toBe(3_600_000);
+  hooks.accept?.({ config: { url: "/Services/General/LoginPublisherAccountById" } });
+  expect(retry(21)).toBe(150_000);
+});
 
 it("the Nightscout wrapper refuses to start without its runtime or with a database that is not on this Mac", async () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "dn-"));

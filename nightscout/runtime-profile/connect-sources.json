@@ -4,6 +4,7 @@
   "demo.js": "a99d7d371fe0859a86b2c5c80a1afcea962625001bdf3d90f9f6967b6dcf5437",
   "index.js": "44a5941b6307398760be2f67cb9a6f6d2a7dacabea928ed11d140aec42b1215d",
   "junk.js": "95cffefb3d4e519badc427efd799c2bab258ee442803721248fa8a7f5fc2303b",
+  "lib/builder.js": "cac5e2a77bb0278d1111e34370b0b51abed51e9beca6701a4161560d2c534f6f",
   "lib/machines/cycle.js": "e490b63f39d8856d135c2841b63182777a921f0cf6d2439d7b71b8cf9faa2cb2",
   "lib/machines/fetch.js": "7a12c574bdc03726c0e028d0965704aa7d8a2b69f76d024d167372542ec62082",
   "lib/machines/poller.js": "58f860528684ba1fd2aac895660dada90a77fcc3407a87b026461dc23526f94b",

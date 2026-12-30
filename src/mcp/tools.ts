@@ -17,7 +17,7 @@ export const TOOL_DEFINITIONS = [
   {
     name: "sync_status",
     description:
-      "Archive freshness and coverage: last_sync_at / last_sync_mode from meta, hours since the last sync (stale after 1h), row counts per table, earliest/latest SGV and treatment timestamps, daily/weekly stats span, schema_version, and the TIR band (80–180). Call this first when freshness matters; the sync runs every minute.",
+      "Archive freshness and coverage: last_sync_at / last_sync_mode from meta, hours since the last sync (sync_stale after 1h), latest glucose age and glucose.stale (after 20 minutes), overall stale when either is stale, row counts per table, earliest/latest SGV and treatment timestamps, daily/weekly stats span, schema_version, and the TIR band (80–180). Call this first when freshness matters; the sync runs every minute.",
     inputSchema: { type: "object", properties: {} },
     annotations: readOnly
   },

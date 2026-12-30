@@ -258,7 +258,9 @@ describe("profile sync (fake Nightscout -> SQLite)", () => {
       const status = tool(db, dbPath, "get_active_profile");
       expect(status.found).toBe(false);
       expect(status.profile_sync.last_profile_error).toMatch(/"category":"http_5xx","stage":"Nightscout fetch"/);
-      expect(tool(db, dbPath, "sync_status").stale).toBe(false);
+      expect(tool(db, dbPath, "sync_status")).toMatchObject({
+        sync_stale: false, stale: true, glucose: { stale: true, latest_age_minutes: null }
+      });
       db.close();
 
       const only = (await run(SYNC, ["profiles"], opts(dbPath)).catch((e) => e)) as { code: number };

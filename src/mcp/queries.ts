@@ -31,6 +31,7 @@ export const TIR_LOW = 80;
 export const TIR_HIGH = 180;
 export const WRITER = "com.diabetes-sqlite.sync (every minute)";
 const STALE_AFTER_HOURS = 1;
+const GLUCOSE_STALE_AFTER_MINUTES = 20;
 const CGM_SLOT_MS = 5 * 60_000;
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
@@ -251,6 +252,21 @@ function sgvSpan(db: DatabaseSync): { min: number | null; max: number | null } {
   return { min: num(r.lo), max: num(r.hi) };
 }
 
+function glucoseFreshness(db: DatabaseSync, now = Date.now(), latest = sgvSpan(db).max) {
+  const age = latest == null || latest <= 0 || latest > now ? null : (now - latest) / 60_000;
+  const stale = age == null || age >= GLUCOSE_STALE_AFTER_MINUTES;
+  const warning = age == null
+    ? "No valid recent glucose timestamp is available."
+    : stale ? `Glucose is stale. The latest reading is ${Math.floor(age)} minutes old.` : null;
+  return {
+    latest: stamp(latest),
+    latest_age_minutes: age == null ? null : Math.floor(age),
+    stale_after_minutes: GLUCOSE_STALE_AFTER_MINUTES,
+    stale,
+    warning
+  };
+}
+
 function treatmentSpan(db: DatabaseSync): { min: string | null; max: string | null } {
   const r = db
     .prepare(
@@ -288,6 +304,8 @@ export function runSyncStatus(db: DatabaseSync, dbPath: string, now: number = Da
   const lastSyncMs = parseTimestamp(meta.last_sync_at);
   const hoursSince = lastSyncMs == null || lastSyncMs <= 0 ? null : round((now - lastSyncMs) / 3_600_000, 1);
   const sgv = sgvSpan(db);
+  const glucose = glucoseFreshness(db, now, sgv.max);
+  const syncStale = hoursSince == null || hoursSince > STALE_AFTER_HOURS;
   const tx = treatmentSpan(db);
   const sgvCount = storedCount(db, meta, "sgv");
   const txCount = storedCount(db, meta, "treatments");
@@ -298,6 +316,7 @@ export function runSyncStatus(db: DatabaseSync, dbPath: string, now: number = Da
   const warnings: string[] = [];
   if (hoursSince == null) warnings.push("meta.last_sync_at is missing or the epoch placeholder; no real sync recorded.");
   else if (hoursSince > STALE_AFTER_HOURS) warnings.push(`Last sync was ${hoursSince}h ago (sync runs every minute).`);
+  if (glucose.warning) warnings.push(glucose.warning);
   if (tirLow !== TIR_LOW || tirHigh !== TIR_HIGH) {
     warnings.push(`meta tir band is ${tirLow}-${tirHigh}; this MCP always reports 80-180.`);
   }
@@ -311,7 +330,9 @@ export function runSyncStatus(db: DatabaseSync, dbPath: string, now: number = Da
     last_sync_at: meta.last_sync_at ?? null,
     last_sync_mode: meta.last_sync_mode ?? null,
     hours_since_last_sync: hoursSince,
-    stale: hoursSince == null || hoursSince > STALE_AFTER_HOURS,
+    stale: syncStale || glucose.stale,
+    sync_stale: syncStale,
+    glucose,
     counts: {
       sgv: sgvCount.n,
       treatments: txCount.n,
@@ -322,7 +343,8 @@ export function runSyncStatus(db: DatabaseSync, dbPath: string, now: number = Da
     sgv: {
       earliest: stamp(sgv.min),
       latest: stamp(sgv.max),
-      latest_age_minutes: sgv.max == null ? null : Math.round((now - sgv.max) / 60_000)
+      latest_age_minutes: glucose.latest_age_minutes,
+      stale: glucose.stale
     },
     treatments: { earliest: treatmentStamp(tx.min), latest: treatmentStamp(tx.max) },
     daily_stats: { first_day: daily.lo ?? null, last_day: daily.hi ?? null },
@@ -354,6 +376,7 @@ export function runListSgv(db: DatabaseSync, args: Record<string, unknown>): str
     date_to: to,
     timezone: TIMEZONE,
     slice: slice.describe,
+    glucose: glucoseFreshness(db),
     sample,
     matched: matched.length,
     returned: rows.length,
@@ -431,6 +454,7 @@ export function runGetDailyStats(db: DatabaseSync, args: Record<string, unknown>
   if (date) {
     const row = db.prepare(`SELECT ${cols} FROM daily_stats WHERE day = ?`).get(date) as Row | undefined;
     return json({
+      glucose: glucoseFreshness(db),
       tir_band: `${TIR_LOW}-${TIR_HIGH}`,
       found: !!row,
       rows: row ? [statsRow(row, DAILY_FIELDS)] : [],
@@ -449,7 +473,7 @@ export function runGetDailyStats(db: DatabaseSync, args: Record<string, unknown>
     const limit = clampLimit(args.limit, 14, 1000);
     rows = (db.prepare(`SELECT ${cols} FROM daily_stats ORDER BY day DESC LIMIT ?`).all(limit) as Row[]).reverse();
   }
-  return json({ tir_band: `${TIR_LOW}-${TIR_HIGH}`, count: rows.length, rows: rows.map((r) => statsRow(r, DAILY_FIELDS)) });
+  return json({ glucose: glucoseFreshness(db), tir_band: `${TIR_LOW}-${TIR_HIGH}`, count: rows.length, rows: rows.map((r) => statsRow(r, DAILY_FIELDS)) });
 }
 
 const WEEKLY_FIELDS = [
@@ -474,6 +498,7 @@ export function runGetWeeklyStats(db: DatabaseSync, args: Record<string, unknown
     const row = db.prepare(`SELECT ${cols} FROM weekly_stats WHERE week_ending = ?`).get(week) as Row | undefined;
     const isSaturday = new Date(`${week}T12:00:00Z`).getUTCDay() === 6;
     return json({
+      glucose: glucoseFreshness(db),
       tir_band: `${TIR_LOW}-${TIR_HIGH}`,
       found: !!row,
       rows: row ? [statsRow(row, WEEKLY_FIELDS)] : [],
@@ -498,7 +523,7 @@ export function runGetWeeklyStats(db: DatabaseSync, args: Record<string, unknown
       db.prepare(`SELECT ${cols} FROM weekly_stats ORDER BY week_ending DESC LIMIT ?`).all(limit) as Row[]
     ).reverse();
   }
-  return json({ tir_band: `${TIR_LOW}-${TIR_HIGH}`, count: rows.length, rows: rows.map((r) => statsRow(r, WEEKLY_FIELDS)) });
+  return json({ glucose: glucoseFreshness(db), tir_band: `${TIR_LOW}-${TIR_HIGH}`, count: rows.length, rows: rows.map((r) => statsRow(r, WEEKLY_FIELDS)) });
 }
 
 export function runGetRangeStats(db: DatabaseSync, args: Record<string, unknown>): string {
@@ -529,6 +554,7 @@ export function runGetRangeStats(db: DatabaseSync, args: Record<string, unknown>
     slice: slice.describe,
     days_in_slice: matchedDays,
     ...glucoseStats(values),
+    glucose: glucoseFreshness(db),
     hours_covered: round(hoursCovered),
     window_hours: round(windowHours),
     coverage_pct: windowHours ? round((100 * hoursCovered) / windowHours, 1) : null
@@ -549,6 +575,7 @@ export function runGetCoverage(db: DatabaseSync, args: Record<string, unknown>):
   const meta = metaMap(db);
   const base: Row = {
     timezone: TIMEZONE,
+    glucose: glucoseFreshness(db, Date.now(), span.max),
     sgv: { earliest: stamp(span.min), latest: stamp(span.max), count: storedCount(db, meta, "sgv").n },
     treatments: {
       earliest: treatmentStamp(tx.min),
@@ -562,7 +589,10 @@ export function runGetCoverage(db: DatabaseSync, args: Record<string, unknown>):
     if (!from || !to) return json({ ...base, note: "No SGV rows in the archive." });
   }
   from = from ?? localParts(span.min!).ymd;
-  to = to ?? localParts(span.max!).ymd;
+  if (!to) {
+    const lastDay = localParts(span.max!).ymd;
+    to = lastDay < from ? from : lastDay;
+  }
   if (to < from) throw new QueryError("date_to must be on or after date_from");
   const days = eachDay(from, to);
   if (days.length > 3660) throw new QueryError("coverage window is limited to 3660 days");
@@ -651,7 +681,7 @@ export function runQueryRaw(db: DatabaseSync, args: Record<string, unknown>): st
       }
       rows.push(row);
     }
-    return json({ count: rows.length, truncated, rows });
+    return json({ count: rows.length, truncated, rows, glucose: glucoseFreshness(db) });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return errorJson(`Query failed: ${message}`);
