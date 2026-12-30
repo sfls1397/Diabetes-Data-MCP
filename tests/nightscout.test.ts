@@ -10,7 +10,7 @@ const run = promisify(execFile);
 const ROOT = path.resolve(__dirname, "..");
 const WRAPPER = path.join(ROOT, "nightscout/diabetes-nightscout-server");
 
-it("bounds transport retry while retaining the original backoff for HTTP sign-in refusals", async () => {
+it("keeps extended outages from accumulating a sign-in delay and caps repeated refusals", async () => {
   const attach = createRequire(import.meta.url)("../nightscout/compat/dexcom-deadline.cjs");
   type Response = { config: { url: string } };
   const hooks: { accept?: (response: Response) => unknown; reject?: (error: unknown) => Promise<never> } = {};
@@ -18,13 +18,17 @@ it("bounds transport retry while retaining the original backoff for HTTP sign-in
     request: { use: () => undefined },
     response: { use: (accept: typeof hooks.accept, reject: typeof hooks.reject) => Object.assign(hooks, { accept, reject }) }
   } };
-  const retry = attach(client)(() => 500_000);
-  expect(retry(5)).toBe(150_000);
-  const refusal = { config: { url: "/Services/General/AuthenticatePublisherAccount" }, response: { status: 401 } };
+  const retry = attach(client)((attempt: number) => 256 * (2 ** Math.min(attempt, 20) - 1));
+  expect(retry(21)).toBe(150_000);
+  const refusal = { config: { url: "/Services/General/AuthenticatePublisherAccount" }, response: { status: 500 } };
   await expect(hooks.reject?.(refusal)).rejects.toBe(refusal);
-  expect(retry(5)).toBe(500_000);
+  expect(retry(21)).toBe(256);
+  for (let attempt = 1; attempt < 20; attempt++) {
+    await expect(hooks.reject?.(refusal)).rejects.toBe(refusal);
+  }
+  expect(retry(21)).toBe(3_600_000);
   hooks.accept?.({ config: { url: "/Services/General/LoginPublisherAccountById" } });
-  expect(retry(5)).toBe(150_000);
+  expect(retry(21)).toBe(150_000);
 });
 
 it("the Nightscout wrapper refuses to start without its runtime or with a database that is not on this Mac", async () => {
