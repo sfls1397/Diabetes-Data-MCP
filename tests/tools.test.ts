@@ -32,6 +32,7 @@ describe("sync_status", () => {
       const status = call("sync_status");
       expect(status).toMatchObject({ stale: true, sync_stale: false, glucose: { stale: true, latest_age_minutes: 321 } });
       expect(status.warnings).toContain(status.glucose.warning);
+      expect(call("get_coverage", { date_from: "2025-11-04" }).missing_days).toEqual(["2025-11-04"]);
       for (const [name, args] of [
         ["list_sgv", { date_from: "2025-11-04" }],
         ["get_daily_stats", {}],

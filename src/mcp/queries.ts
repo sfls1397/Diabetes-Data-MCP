@@ -589,7 +589,10 @@ export function runGetCoverage(db: DatabaseSync, args: Record<string, unknown>):
     if (!from || !to) return json({ ...base, note: "No SGV rows in the archive." });
   }
   from = from ?? localParts(span.min!).ymd;
-  to = to ?? localParts(span.max!).ymd;
+  if (!to) {
+    const lastDay = localParts(span.max!).ymd;
+    to = lastDay < from ? from : lastDay;
+  }
   if (to < from) throw new QueryError("date_to must be on or after date_from");
   const days = eachDay(from, to);
   if (days.length > 3660) throw new QueryError("coverage window is limited to 3660 days");

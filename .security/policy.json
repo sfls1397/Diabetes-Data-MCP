@@ -33,17 +33,6 @@
       "source_sha256": "c6d4d64d1d2dd89663e495b4728bdf17e5b26b0e34ba2ca83fbadea363f69d8f",
       "line": 35,
       "column": 45
-    },
-    {
-      "rule": "javascript-weak-password-hash",
-      "file": "tests/sync.test.ts",
-      "sha256": "9663ad122d29b47e0b529ff5e232ef3c695a0bc4de7c9e265f5a1b497d16be87",
-      "expires": "2027-10-11",
-      "reason": "Nightscout requires SHA-1(api-secret) on the API wire. This exact call implements that protocol, masks its digest in logs, or tests that behavior; it is not password storage. Keep TLS enabled and secrets outside git.",
-      "tracking": "FINDINGS.md#code-findings",
-      "source_sha256": "4559ab29f3b184fef8365ffc72e74a1a9cc6b26e29cfd270d5d86c4047f9aefa",
-      "line": 16,
-      "column": 21
     }
   ]
 }
