@@ -50,6 +50,8 @@ December 23 review (Main Scan Watch, axios moderate): GHSA-26pv-57r2-4g6r (slash
 
 December 24 review (sgv value index, 1.2.17): the writer gained one schema line that creates `idx_sgv_value`. Both Nightscout SHA-1 protocol calls are byte-identical (same finding-block hashes, reason and expiry); only the file source hash and the second call's line (225 to 226) changed. No exception was added. The same change drops the four `ajv` overrides from the Nightscout runtime profile, which left `ajv-keywords` 3 holding ajv 8, and regenerates that lock with npm 10.9.4 (ajv 6.15.1 and 8.20.0); the audit now also fails on a lock that gives a package a peer dependency outside its range. `swagger-ui-dist` stays installed and is no longer served.
 
+December 30 review (Main Scan Watch, ws high). Nightscout's production audit reported five high findings through the ws 8.23.1 pin. Updating the override and the corresponding lock entry to 8.23.4 cleared all findings in that production graph. A clean production install with scripts disabled resolved ws 8.23.4, and the full security scan passed. The policy and its existing exceptions are unchanged.
+
 ## Separately installed Nightscout runtime
 
 November 3 review (privacy-safe sync diagnostics, 1.2.3): the existing Nightscout
