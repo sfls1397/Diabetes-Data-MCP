@@ -7,6 +7,8 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprot
 import { packageVersion } from "../version.js";
 import { verifyAuthHeader } from "./httpAuth.js";
 import { callTool } from "./queries.js";
+import { SETTINGS_EVIDENCE_TOOL } from "./settingsEvidence.js";
+import { errorJson } from "./sql.js";
 import { TOOL_DEFINITIONS } from "./tools.js";
 
 const INSTRUCTIONS = `Diabetes Data MCP: read-only queries against the local diabetes SQLite archive (Nightscout CGM + pump treatments).
@@ -17,14 +19,17 @@ const INSTRUCTIONS = `Diabetes Data MCP: read-only queries against the local dia
 - Pump profile history (carb ratio, sensitivity, basal schedule, targets, DIA, active profile name) is mirrored from Nightscout's profile collection: get_active_profile (now), get_profile_as_of (any past time), list_profile_changes (history), get_settings_vs_delivery (programmed vs delivered basal and carb insulin over a date range, using the profile in force at each moment). Profile history starts at the archive's first profile version; earlier times have no profile. Tables for query_raw: profile_versions, profile_settings, profile_segments, view profile_timeline.
 - Not here: live Nightscout or settings recommendations. Settings judgement stays with the analyst; these tools return numbers only.`;
 
-export function createMcpServer(db: DatabaseSync, dbPath: string): Server {
+export function createMcpServer(db: DatabaseSync, dbPath: string, transport: "stdio" | "http"): Server {
+  const stdio = transport === "stdio";
+  const instructions = stdio ? `${INSTRUCTIONS}
+- Use ${SETTINGS_EVIDENCE_TOOL} for matched local-time windows with independent pump and CGM coverage, profile in force and explicit exclusions.` : INSTRUCTIONS;
   const server = new Server(
     { name: "diabetes-data-mcp", version: packageVersion() },
-    { capabilities: { tools: {} }, instructions: INSTRUCTIONS }
+    { capabilities: { tools: {} }, instructions }
   );
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: TOOL_DEFINITIONS.map((tool) => ({
+    tools: TOOL_DEFINITIONS.filter(tool => stdio || tool.name !== SETTINGS_EVIDENCE_TOOL).map(tool => ({
       name: tool.name,
       description: tool.description,
       inputSchema: tool.inputSchema,
@@ -36,19 +41,23 @@ export function createMcpServer(db: DatabaseSync, dbPath: string): Server {
     const args = (request.params.arguments || {}) as Record<string, unknown>;
     let text: string;
     try {
-      text = callTool(db, request.params.name, args, dbPath);
+      const name = request.params.name;
+      text = !stdio && name === SETTINGS_EVIDENCE_TOOL ? errorJson(`Unknown tool: ${name}`) :
+        callTool(db, name, args, dbPath);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      text = JSON.stringify({ error: `Tool error: ${message}` });
+      const error = `Tool error: ${message}`;
+      text = stdio ? errorJson(error) : JSON.stringify({ error });
     }
-    return { content: [{ type: "text", text }] };
+    const result = { content: [{ type: "text" as const, text }] };
+    return stdio && text.startsWith('{\n  "error":') ? { ...result, isError: true } : result;
   });
 
   return server;
 }
 
 export async function startStdioServer(db: DatabaseSync, dbPath: string): Promise<void> {
-  const server = createMcpServer(db, dbPath);
+  const server = createMcpServer(db, dbPath, "stdio");
   await server.connect(new StdioServerTransport());
 }
 
@@ -136,7 +145,7 @@ export async function startHttpServer(opts: StartHttpOptions): Promise<http.Serv
       return;
     }
     void (async () => {
-      const server = createMcpServer(opts.db, opts.dbPath);
+      const server = createMcpServer(opts.db, opts.dbPath, "http");
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
       try {
         await server.connect(transport);

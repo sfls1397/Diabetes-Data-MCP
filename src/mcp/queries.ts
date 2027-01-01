@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import type { DatabaseSync } from "../db/open.js";
-import { tableColumns, tableExists } from "../db/open.js";
+import { tableExists } from "../db/open.js";
 import {
   WEEKDAY_NAMES,
   TIMEZONE,
@@ -25,6 +25,8 @@ import {
   round,
   stringList
 } from "./sql.js";
+import { runSettingsReviewEvidence, SETTINGS_EVIDENCE_TOOL } from "./settingsEvidence.js";
+import { treatmentRows } from "./treatments.js";
 import { runGetActiveProfile, runGetProfileAsOf, runGetSettingsVsDelivery, runListProfileChanges } from "./profiles.js";
 
 export const TIR_LOW = 80;
@@ -33,7 +35,6 @@ export const WRITER = "com.diabetes-sqlite.sync (every minute)";
 const STALE_AFTER_HOURS = 1;
 const GLUCOSE_STALE_AFTER_MINUTES = 20;
 const CGM_SLOT_MS = 5 * 60_000;
-const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
 const ROWID_SEEK_MAX_DAYS = 31;
 
@@ -200,27 +201,6 @@ function sgvRows(db: DatabaseSync, startMs: number, endMs: number, withRaw = fal
 function sgvValueRows(db: DatabaseSync, startMs: number, endMs: number, days: number): Row[] {
   const time = days <= ROWID_SEEK_MAX_DAYS ? "date_ms" : "+date_ms";
   return db.prepare(`SELECT date_ms, sgv FROM sgv WHERE ${time} >= ? AND ${time} < ?`).all(startMs, endMs) as Row[];
-}
-
-function treatmentRows(db: DatabaseSync, startMs: number, endMs: number, withRaw = false): (Row & { _ms: number })[] {
-  const effective = tableColumns(db, "treatments").has("insulin_effective") ? ", insulin_effective" : "";
-  const rows = db
-    .prepare(
-      `SELECT id, created_at, timestamp_ms, event_type, insulin, carbs, duration_min, rate, percent, absolute,
-              entered_by, notes${effective}${withRaw ? ", raw_json" : ""}
-       FROM treatments
-       WHERE created_at >= ? AND created_at < ?
-       ORDER BY created_at`
-    )
-    .all(new Date(startMs - DAY_MS).toISOString(), new Date(endMs + DAY_MS).toISOString()) as Row[];
-  const out: (Row & { _ms: number })[] = [];
-  for (const r of rows) {
-    const ms = parseTimestamp(r.created_at) ?? num(r.timestamp_ms);
-    if (ms == null || ms < startMs || ms >= endMs) continue;
-    out.push({ ...r, _ms: ms });
-  }
-  out.sort((a, b) => a._ms - b._ms);
-  return out;
 }
 
 function metaMap(db: DatabaseSync): Record<string, string> {
@@ -713,6 +693,8 @@ export function callTool(db: DatabaseSync, name: string, args: Record<string, un
         return runGetProfileAsOf(db, args);
       case "list_profile_changes":
         return runListProfileChanges(db, args);
+      case SETTINGS_EVIDENCE_TOOL:
+        return runSettingsReviewEvidence(db, args);
       case "get_settings_vs_delivery":
         return runGetSettingsVsDelivery(db, args);
       default:

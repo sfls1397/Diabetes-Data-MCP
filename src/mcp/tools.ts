@@ -1,3 +1,5 @@
+import { SETTINGS_EVIDENCE_TOOL } from "./settingsEvidence.js";
+
 const dateFrom = { type: "string", description: "Inclusive start day, YYYY-MM-DD (America/Chicago)." };
 const dateTo = { type: "string", description: "Inclusive end day, YYYY-MM-DD (America/Chicago). Defaults to date_from." };
 const timeFrom = {
@@ -190,6 +192,23 @@ export const TOOL_DEFINITIONS = [
         include_deleted: { type: "boolean", description: "Also list versions since deleted in Nightscout (kept in the archive, flagged). Default false." },
         limit: { ...limit, description: "Max versions to return. Default 100, max 1000." }
       }
+    },
+    annotations: readOnly
+  },
+  {
+    name: SETTINGS_EVIDENCE_TOOL,
+    description:
+      "Read-only historical evidence report for up to 31 local days at one Chicago clock time. Matches windows by archived profile, baseline CGM band, clock change and recorded meal carbs, and reports separate pump and CGM coverage, exclusions and descriptive outcomes. It does not recommend settings or doses.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        date_from: dateFrom,
+        date_to: dateTo,
+        time: { type: "string", description: "Chicago HH:MM anchor. Repeated or skipped clocks are counted as exclusions." },
+        lookback_minutes: { type: "integer", minimum: 60, maximum: 720, default: 360 },
+        follow_up_minutes: { type: "integer", minimum: 30, maximum: 360, default: 120 }
+      },
+      required: ["date_from", "time"]
     },
     annotations: readOnly
   },
