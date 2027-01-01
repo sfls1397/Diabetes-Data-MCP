@@ -151,7 +151,7 @@ export function loadProfileTimeline(db: DatabaseSync, includeDeleted = false): P
   return includeDeleted ? out : live;
 }
 
-export function versionIndexAt(timeline: ProfileVersion[], ms: number): number {
+export function versionIndexAt(timeline: readonly Pick<ProfileVersion, "start_ms">[], ms: number): number {
   let lo = 0;
   let hi = timeline.length - 1;
   let found = -1;

@@ -53,7 +53,7 @@ claude mcp add --transport http diabetes-data http://<LocalHostName>.local:8424/
 
 ## Claude Desktop on the Mini (stdio)
 
-Same tools, no token. The process still opens SQLite read-only.
+Local stdio exposes the archive tools and the settings-review evidence report. It opens SQLite read-only and requires no token.
 
 ```json
 {
