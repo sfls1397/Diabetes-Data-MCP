@@ -156,6 +156,26 @@ describe("settings-review evidence", () => {
     }
   });
 
+  it.each([
+    ["Sleep", 240, "other_pump_intervention"],
+    ["Exercise", 240, "other_pump_intervention"],
+    ["Sleep", null, "mode_end_unverified"],
+    ["Exercise", 60, null],
+  ])("uses the final %s interval even if its provisional row remains in the archive", (type, duration, exclusion) => {
+    const db = archive();
+    try {
+      recordWindow(db, date(1), 110);
+      const starts = "2025-02-01T11:00:00Z";
+      treatment(db, "provisional", starts, type, { notes: `${type} - Not Ended`, duration: 15, pump_event_id: "41" });
+      if (duration != null) treatment(db, "final", starts, type, { notes: type, duration, pump_event_id: "41,42" });
+      const result = report(db, { ...INITIAL_ARGS, date_to: "2025-02-01" });
+      expect(result.denominators.included).toBe(exclusion ? 0 : 1);
+      expect(result.windows[0].exclusions).toEqual(exclusion ? [exclusion] : []);
+    } finally {
+      db.close();
+    }
+  });
+
   it("carries a late local anchor through midnight and accounts for ambiguous and skipped DST clocks", () => {
     const db = archive();
     try {

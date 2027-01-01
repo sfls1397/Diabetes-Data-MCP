@@ -22,6 +22,7 @@ type Treatment = {
 };
 type DistinctTreatment = Treatment & { duplicates: number; conflict: boolean };
 type Profile = { start_ms: number; key: number | null; dia: number | null };
+type ModeRun = { type: string; start: number; observedThrough: number | null; closed: boolean };
 type Cohort = "meal_associated" | "isolated_correction" | "isolated_automatic_correction" | "no_bolus_observed";
 type Anchor = { day: string; at: number | null; exclusion?: "skipped_local_time" | "ambiguous_local_time" };
 type Outcome = ReturnType<typeof outcomes>;
@@ -32,7 +33,8 @@ export const SETTINGS_EVIDENCE_TOOL = "get_settings_review_evidence";
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 const PUMP = "pump (tconnectsync)";
-const INTERVAL_TYPES = ["temp basal", "exercise", "sleep", "activity", "temporary target"];
+const MODE_TYPES = ["exercise", "sleep"];
+const INTERVAL_TYPES = ["temp basal", "activity", "temporary target", ...MODE_TYPES];
 const POINT_INTERVENTIONS = ["basal suspension", "basal resume", "profile switch"];
 const CGM_GAP = 15 * MINUTE;
 const CLUSTER = 10 * MINUTE;
@@ -127,6 +129,34 @@ function overlapsIntervention(row: Treatment, frame: Bounds): boolean {
       (startedInside && /\b(?:temp\s*rate\s*end|new\s*profile|pump\s*(?:suspended|resumed|shut\s*down))\b/.test(row.notes));
   }
   return (INTERVAL_TYPES.includes(row.type) && overlaps) || (POINT_INTERVENTIONS.includes(row.type) && startedInside);
+}
+
+function modeEndGaps(rows: Treatment[]): Bounds[] {
+  const sessions = new Map<string, ModeRun>();
+  for (const row of rows) {
+    if (row.source !== PUMP || !MODE_TYPES.includes(row.type)) continue;
+    const key = JSON.stringify([row.type, row.at, row.pumpId]);
+    const mode = sessions.get(key) ?? { type: row.type, start: row.at, observedThrough: null, closed: false };
+    if (/\bnot ended\b/.test(row.notes)) {
+      const observed = row.at + Math.max(0, row.duration ?? 0) * MINUTE;
+      mode.observedThrough = Math.max(mode.observedThrough ?? row.at, observed);
+    } else if (row.duration != null && row.duration > 0) {
+      mode.closed = true;
+    }
+    sessions.set(key, mode);
+  }
+
+  const latest = new Map<string, { start: number; next: number }>();
+  const gaps: Bounds[] = [];
+  for (const mode of [...sessions.values()].reverse()) {
+    const later = latest.get(mode.type);
+    const next = later?.start === mode.start ? later.next : later?.start ?? Infinity;
+    if (!mode.closed && mode.observedThrough != null && mode.observedThrough < next) {
+      gaps.push({ start: mode.observedThrough, end: next });
+    }
+    latest.set(mode.type, { start: mode.start, next });
+  }
+  return gaps;
 }
 
 function pumpCoverage(rows: DistinctTreatment[], frame: Bounds) {
@@ -265,7 +295,8 @@ function outcomes(readings: Reading[], at: number) {
 }
 
 function evaluate(
-  at: number, lookback: number, followUp: number, glucose: Reading[], rows: DistinctTreatment[], timeline: Profile[]
+  at: number, lookback: number, followUp: number, glucose: Reading[], rows: DistinctTreatment[],
+  interventionRows: Treatment[], unknownModeEnds: Bounds[], timeline: Profile[]
 ) {
   const frame = { start: at - lookback * MINUTE, end: at + followUp * MINUTE };
   const readings = glucose.filter(row => row.date_ms >= frame.start && row.date_ms <= frame.end);
@@ -287,7 +318,10 @@ function evaluate(
   if (boluses.length > (target ? 1 : 0)) exclusions.push(target ? "possible_stacking" : "bolus_outside_anchor");
   if (treatments.some(row => row !== target && (row.carbs ?? 0) > 0)) exclusions.push("other_carbs");
   if (treatments.some(row => /\b(?:override|declined correction)\b/.test(row.notes))) exclusions.push("override");
-  if (rows.some(row => overlapsIntervention(row, frame))) exclusions.push("other_pump_intervention");
+  if (interventionRows.some(row => overlapsIntervention(row, frame))) exclusions.push("other_pump_intervention");
+  if (unknownModeEnds.some(mode => mode.start < frame.end && mode.end > frame.start)) {
+    exclusions.push("mode_end_unverified");
+  }
   if (target?.extended) exclusions.push("extended_delivery_uncertain");
   if (exposure.bolus_delivery === "observed_zero") exclusions.push("observed_zero");
   if (["missing", "invalid"].includes(exposure.bolus_delivery)) exclusions.push("bolus_delivery_unavailable");
@@ -390,9 +424,14 @@ function readEvidence(db: DatabaseSync, anchors: Anchor[], lookback: number, fol
   const glucose = times.length ? db.prepare(
     "SELECT date_ms, sgv FROM sgv WHERE date_ms >= ? AND date_ms <= ? AND sgv > 0 ORDER BY date_ms"
   ).all(start, end) as Reading[] : [];
-  const rows = times.length ? distinctTreatments(treatmentRows(db, start - DAY, end + 1, true, INTERVAL_TYPES).map(normalize)) : [];
+  const records = times.length ? treatmentRows(db, start - DAY, end + 1, true,
+    { intervals: INTERVAL_TYPES, history: MODE_TYPES }).map(normalize) : [];
+  const rows = distinctTreatments(records);
+  const interventionRows = records.filter(row => INTERVAL_TYPES.includes(row.type) || POINT_INTERVENTIONS.includes(row.type));
+  const unknownModeEnds = modeEndGaps(records);
   const timeline = times.length ? profiles(db) : [];
-  const byAnchor = new Map(times.map(at => [at, evaluate(at, lookback, followUp, glucose, rows, timeline)]));
+  const byAnchor = new Map(times.map(at => [at,
+    evaluate(at, lookback, followUp, glucose, rows, interventionRows, unknownModeEnds, timeline)]));
   const evaluated = [...byAnchor.values()];
   const windows = anchors.map(anchor => (anchor.at == null ? null : byAnchor.get(anchor.at)) ??
     { day: anchor.day, exclusions: [anchor.exclusion ?? "invalid_local_time"] });
