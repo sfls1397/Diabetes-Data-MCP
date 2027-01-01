@@ -32,6 +32,8 @@ export const SETTINGS_EVIDENCE_TOOL = "get_settings_review_evidence";
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 const PUMP = "pump (tconnectsync)";
+const INTERVAL_TYPES = ["temp basal", "exercise", "sleep", "activity", "temporary target"];
+const POINT_INTERVENTIONS = ["basal suspension", "basal resume", "profile switch"];
 const CGM_GAP = 15 * MINUTE;
 const CLUSTER = 10 * MINUTE;
 const EVENT_SEARCH = 15 * MINUTE;
@@ -114,6 +116,17 @@ function basalBounds(row: Treatment): Bounds | null {
   if (row.source !== PUMP || row.type !== "temp basal" || row.duration == null ||
       row.duration <= 0 || row.duration * MINUTE > DAY || row.rate == null || row.rate < 0) return null;
   return { start: row.at, end: row.at + row.duration * MINUTE };
+}
+
+function overlapsIntervention(row: Treatment, frame: Bounds): boolean {
+  const startedInside = row.at >= frame.start && row.at < frame.end;
+  const overlaps = startedInside || (row.at < frame.start && row.duration != null &&
+    row.at + row.duration * MINUTE > frame.start);
+  if (row.type === "temp basal") {
+    return (overlaps && /\b(?:manual|temp\s*rate(?:\s*(?:and\s*algorithm|start))?)\b/.test(row.notes)) ||
+      (startedInside && /\b(?:temp\s*rate\s*end|new\s*profile|pump\s*(?:suspended|resumed|shut\s*down))\b/.test(row.notes));
+  }
+  return (INTERVAL_TYPES.includes(row.type) && overlaps) || (POINT_INTERVENTIONS.includes(row.type) && startedInside);
 }
 
 function pumpCoverage(rows: DistinctTreatment[], frame: Bounds) {
@@ -274,9 +287,7 @@ function evaluate(
   if (boluses.length > (target ? 1 : 0)) exclusions.push(target ? "possible_stacking" : "bolus_outside_anchor");
   if (treatments.some(row => row !== target && (row.carbs ?? 0) > 0)) exclusions.push("other_carbs");
   if (treatments.some(row => /\b(?:override|declined correction)\b/.test(row.notes))) exclusions.push("override");
-  if (treatments.some(row => ["basal suspension", "basal resume", "profile switch", "exercise", "sleep",
-    "activity", "temporary target"].includes(row.type) ||
-    (row.type === "temp basal" && /\bmanual\b/.test(row.notes)))) exclusions.push("other_pump_intervention");
+  if (rows.some(row => overlapsIntervention(row, frame))) exclusions.push("other_pump_intervention");
   if (target?.extended) exclusions.push("extended_delivery_uncertain");
   if (exposure.bolus_delivery === "observed_zero") exclusions.push("observed_zero");
   if (["missing", "invalid"].includes(exposure.bolus_delivery)) exclusions.push("bolus_delivery_unavailable");
@@ -379,7 +390,7 @@ function readEvidence(db: DatabaseSync, anchors: Anchor[], lookback: number, fol
   const glucose = times.length ? db.prepare(
     "SELECT date_ms, sgv FROM sgv WHERE date_ms >= ? AND date_ms <= ? AND sgv > 0 ORDER BY date_ms"
   ).all(start, end) as Reading[] : [];
-  const rows = times.length ? distinctTreatments(treatmentRows(db, start - DAY, end + 1, true).map(normalize)) : [];
+  const rows = times.length ? distinctTreatments(treatmentRows(db, start - DAY, end + 1, true, INTERVAL_TYPES).map(normalize)) : [];
   const timeline = times.length ? profiles(db) : [];
   const byAnchor = new Map(times.map(at => [at, evaluate(at, lookback, followUp, glucose, rows, timeline)]));
   const evaluated = [...byAnchor.values()];

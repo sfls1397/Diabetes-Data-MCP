@@ -31,14 +31,15 @@ function archive() {
 }
 
 function treatment(db: DatabaseSync, id: string, iso: string, eventType: string, fields: Record<string, unknown> = {}) {
-  const raw = { _id: id, eventType, enteredBy: PUMP, ...fields };
+  const source = typeof fields.enteredBy === "string" ? fields.enteredBy : PUMP;
+  const raw = { _id: id, eventType, ...fields, enteredBy: source };
   db.prepare(`INSERT INTO treatments (id, created_at, event_type, insulin, carbs, duration_min, rate,
     entered_by, notes, raw_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
     id, iso, eventType, typeof fields.insulin === "number" ? fields.insulin : null,
     typeof fields.carbs === "number" ? fields.carbs : null,
     typeof fields.duration === "number" ? fields.duration : null,
     typeof fields.rate === "number" ? fields.rate : null,
-    PUMP, typeof fields.notes === "string" ? fields.notes : null, JSON.stringify(raw)
+    source, typeof fields.notes === "string" ? fields.notes : null, JSON.stringify(raw)
   );
 }
 
@@ -69,8 +70,8 @@ describe("settings-review evidence", () => {
       treatment(db, "meal-1", date(1), "Combo Bolus", { insulin: 2, carbs: 30, pump_event_id: "meal-1" });
       treatment(db, "copy-1", "2025-02-01T12:00:00-06:00", "Combo Bolus", { insulin: 2, carbs: 30, pump_event_id: "meal-1" });
       treatment(db, "meal-2", date(2), "Combo Bolus", { insulin: 2, carbs: 34 });
-      treatment(db, "correction-1", date(3), "Correction Bolus", { insulin: 1 });
-      treatment(db, "correction-2", date(4), "Correction Bolus", { insulin: 1 });
+      treatment(db, "correction-1", date(3), "Correction Bolus", { insulin: 1, enteredBy: "Synthetic typed source" });
+      treatment(db, "correction-2", date(4), "Correction Bolus", { insulin: 1, enteredBy: "Synthetic typed source" });
       const result = report(db);
       expect(result.denominators).toEqual({ planned_days: 6, evaluated_windows: 6, included: 6, excluded: 0 });
       expect(result.windows[0]).toMatchObject({
@@ -130,6 +131,26 @@ describe("settings-review evidence", () => {
       expect(result.windows[2].exposure).toMatchObject({
         bolus_delivery: "partial", recorded_upfront_u: 1, programmed_total_u: 2,
       });
+    } finally {
+      db.close();
+    }
+  });
+
+  it.each([
+    ["Temp Basal", "TempRate", "2025-02-01T19:00:00Z", 60, true],
+    ["Temp Basal", "TempRateAndAlgorithm", "2025-02-01T11:30:00Z", 60, true],
+    ["Exercise", "Exercise", "2025-02-01T11:30:00Z", 60, true],
+    ["Sleep", "Sleep (Scheduled)", "2025-01-30T11:00:00Z", 3600, true],
+    ["Sleep", "Sleep (Manual)", "2025-02-01T11:30:00Z", 30, false],
+    ["Temp Basal", "Algorithm", "2025-02-01T19:00:00Z", 60, false],
+  ])("checks overlapping %s (%s) against the actual time frame", (type, notes, starts, duration, excludes) => {
+    const db = archive();
+    try {
+      recordWindow(db, date(1), 110);
+      treatment(db, "activity", starts, type, { notes, duration, rate: 0.75 });
+      const result = report(db, { ...INITIAL_ARGS, date_to: "2025-02-01" });
+      expect(result.denominators.included).toBe(excludes ? 0 : 1);
+      expect(result.windows[0].exclusions.includes("other_pump_intervention")).toBe(excludes);
     } finally {
       db.close();
     }
